@@ -431,9 +431,9 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
       {importing && (
         <ImportModal parties={parties} equipTypes={equipTypes} statuses={statuses} commodityCodes={data.commodityCodes} makes={data.makes}
           close={() => setImporting(false)}
-          onSaved={({ count, batch, backfill, status }) => {
+          onSaved={({ count, batch, backfill, status, skipped = [] }) => {
             setImporting(false)
-            setNotice(`Imported ${count} unit${count === 1 ? '' : 's'} as ${status}.${backfill ? ` ${backfill} need something filled in.` : ''}`)
+            setNotice(`Imported ${count} unit${count === 1 ? '' : 's'} as ${status}.${backfill ? ` ${backfill} need something filled in.` : ''}${skipped.length ? ` ${skipped.length} row${skipped.length === 1 ? ' was' : 's were'} left out: ${skipped.join('; ')}.` : ''}`)
             setStatusFilter(null); setSourceId(''); setBuyerId(''); setEquipTypeId(''); setQ(''); setSort({ col: null, dir: 'asc' }); setPage(0)
             setUpload({ batch, count, status })
             refresh(); setReload((n) => n + 1)

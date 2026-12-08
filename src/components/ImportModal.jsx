@@ -17,6 +17,8 @@ import { sheetDate } from '../lib/importSheet'
 //      Purchased Not Ready tagged with one batch id. Rows still missing
 //      data show up in Needs attention as "needs backfill".
 // Review the real supplier files with Catherine before cutover.
+const DUPE_COLS = 'id, legacy_bwt_id, source:parties!units_source_party_id_fkey ( name ), status:unit_statuses ( name )'
+
 export default function ImportModal({ parties, equipTypes, statuses = [], commodityCodes = [], makes = [], close, onSaved }) {
   const suppliers = parties.filter((p) => p.group?.name === 'Trailer Supplier')
   const [paste, setPaste] = useState('')
@@ -28,7 +30,7 @@ export default function ImportModal({ parties, equipTypes, statuses = [], commod
   const [equipId, setEquipId] = useState('')
   const [commodityDefault, setCommodityDefault] = useState('')
   const [rateUnit, setRateUnit] = useState('per_lb')
-  const [existing, setExisting] = useState({ vins: new Set(), nums: new Set() })
+  const [existing, setExisting] = useState({ vins: new Map(), nums: new Map() })
   const [selected, setSelected] = useState(new Set())
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -95,9 +97,17 @@ export default function ImportModal({ parties, equipTypes, statuses = [], commod
     })
   }, [grid, headerIdx, mapping, codes, sourceId])   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const isDupe = (row, ex = existing) =>
-    (row.vin && ex.vins.has(row.vin.toLowerCase())) ||
-    (row.unit_number && ex.nums.has(row.unit_number.toLowerCase()))
+  // The trailer already in the system that this row matches, if any — kept so
+  // a skipped row can say exactly what it collided with (Kat's first upload
+  // came in one short with no explanation).
+  const dupeOf = (row, ex = existing) =>
+    (row.vin && ex.vins.get(row.vin.toLowerCase())) ||
+    (row.unit_number && ex.nums.get(row.unit_number.toLowerCase())) || null
+  const isDupe = (row, ex = existing) => !!dupeOf(row, ex)
+  const dupeText = (row) => {
+    const m = dupeOf(row); if (!m) return ''
+    return `already in the system as W${m.legacy_bwt_id ?? m.id} (${[m.by === 'vin' ? 'same VIN' : 'same unit #', m.source?.name, m.status?.name].filter(Boolean).join(', ')})`
+  }
 
   // Server-side dupe check whenever the parsed identifiers change.
   useEffect(() => {
@@ -107,16 +117,16 @@ export default function ImportModal({ parties, equipTypes, statuses = [], commod
       const vinList = parsed.map((r) => r.vin).filter(Boolean)
       const numList = parsed.map((r) => r.unit_number).filter(Boolean)
       const [byVin, byNum] = await Promise.all([
-        vinList.length ? supabase.from('units').select('vin').in('vin', vinList) : { data: [] },
-        numList.length ? supabase.from('units').select('unit_number, source_party_id').in('unit_number', numList) : { data: [] },
+        vinList.length ? supabase.from('units').select(`vin, ${DUPE_COLS}`).in('vin', vinList) : { data: [] },
+        numList.length ? supabase.from('units').select(`unit_number, source_party_id, ${DUPE_COLS}`).in('unit_number', numList) : { data: [] },
       ])
       // A VIN is a trailer. A unit number is only a trailer within one fleet
       // (Walmart 55556 and FedEx 55556 are different trailers), so a number
       // match counts only against the same source — or any source when none
       // is chosen yet.
       const ex = {
-        vins: new Set((byVin.data || []).map((u) => u.vin?.toLowerCase()).filter(Boolean)),
-        nums: new Set((byNum.data || []).filter((u) => !sourceId || String(u.source_party_id) === String(sourceId)).map((u) => u.unit_number?.toLowerCase()).filter(Boolean)),
+        vins: new Map((byVin.data || []).filter((u) => u.vin).map((u) => [u.vin.toLowerCase(), { ...u, by: 'vin' }])),
+        nums: new Map((byNum.data || []).filter((u) => u.unit_number && (!sourceId || String(u.source_party_id) === String(sourceId))).map((u) => [u.unit_number.toLowerCase(), { ...u, by: 'num' }])),
       }
       if (cancelled) return
       setExisting(ex)
@@ -211,7 +221,10 @@ export default function ImportModal({ parties, equipTypes, statuses = [], commod
         }).catch(() => {})   // a failed save never blocks the import
       }
       const backfill = [...selected].filter((i) => parsed[i].issues.length).length
-      onSaved({ count: rows.length, batch, backfill, status: readyOnPurchase && readyStatusId ? 'Ready — Sales Required' : 'Purchased Not Ready' })
+      // Every row that did not go in, by name and reason.
+      const skipped = parsed.map((r, i) => ({ r, i })).filter(({ i }) => !selected.has(i))
+        .map(({ r }) => `${r.unit_number || r.vin} — ${dupeText(r) || 'unchecked'}`)
+      onSaved({ count: rows.length, batch, backfill, skipped, status: readyOnPurchase && readyStatusId ? 'Ready — Sales Required' : 'Purchased Not Ready' })
     } catch (ex) { setErr(ex.message); setBusy(false) }
   }
 
@@ -306,7 +319,7 @@ export default function ImportModal({ parties, equipTypes, statuses = [], commod
                 {(r.decoded.lengthFt || r.decoded.make) && <span className="tag" style={{ fontSize: 11 }}>{[r.decoded.lengthFt && `${r.decoded.lengthFt}'`, r.decoded.make].filter(Boolean).join(' ')}</span>}
                 {(r.commodity_code || r.derivedCommodity) && <span className="mono muted" style={{ fontSize: 11.5 }}>{r.commodity_code || r.derivedCommodity}</span>}
                 <span style={{ marginLeft: 'auto' }}>{r.purchase_price != null ? `$${r.purchase_price.toLocaleString()}` : '—'}</span>
-                {isDupe(r) && <span className="tag" style={{ color: 'var(--error)', borderColor: 'var(--error)' }}>already in system</span>}
+                {isDupe(r) && <span className="tag" title={dupeText(r)} style={{ color: 'var(--error)', borderColor: 'var(--error)' }}>{dupeText(r)}</span>}
                 {r.issues.map((x) => <span key={x} className="tag" style={{ color: 'var(--copper-deep)', borderColor: 'var(--copper)' }}>{x}</span>)}
               </label>
             ))}
@@ -321,6 +334,7 @@ export default function ImportModal({ parties, equipTypes, statuses = [], commod
             {parsed.filter((r) => r.site).length} of {parsed.length} rows resolved to a site under {suppliers.find((x) => String(x.id) === String(sourceId))?.name || 'the fleet'} · {parsed.filter((r) => r.decoded.lengthFt).length} sized from the VIN{sheetDate(grid, headerIdx) ? ` · purchase date ${sheetDate(grid, headerIdx)} from the sheet` : ''}.
           </p>
           <p className="muted" style={{ fontSize: 12.5 }}>
+            {parsed.length - selected.size > 0 && <span style={{ color: 'var(--error)' }}><b>{parsed.length - selected.size} row{parsed.length - selected.size === 1 ? '' : 's'} will be left out:</b> {parsed.filter((_, i) => !selected.has(i)).slice(0, 5).map((r) => `${r.unit_number || r.vin} (${dupeText(r) || 'unchecked'})`).join('; ')}{parsed.length - selected.size > 5 ? '…' : ''}. Tick the box to bring a row in anyway.<br /></span>}
             {selected.size} of {parsed.length} rows selected — imported as <b>{readyOnPurchase ? 'Ready — Sales Required' : 'Purchased Not Ready'}</b> under one batch id{readyOnPurchase ? <span className="muted"> ({sourceParty.name} has no ready step — sellable on purchase)</span> : sourceParty ? <span className="muted"> ({sourceParty.name} signals when units are ready)</span> : null}.
             {issueCount > 0 && <> <b>{issueCount}</b> still missing data; they import anyway and appear in <b>Needs attention</b> until filled in.</>}
           </p>
