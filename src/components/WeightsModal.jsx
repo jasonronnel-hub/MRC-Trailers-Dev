@@ -3,7 +3,7 @@ import Modal from './Modal'
 import DeductionsEditor, { categoryLabel } from './DeductionsEditor'
 import {
   saveUnit, invoiceUnits, nextInvoiceNumber, unitInvoiceBreakdown, breakdownsToLines, linesTotal,
-  formatPrice, unitLocation, realLbs, billableLbs, needsWeight, unitDeductions,
+  formatPrice, unitLocation, LB_PER, realLbs, billableLbs, needsWeight, unitDeductions,
 } from '../lib/api'
 import { dueDate, money } from '../lib/ar'
 import { DOC_KEYS, docRequirements, docGate } from '../lib/docs'
@@ -231,6 +231,22 @@ export default function WeightsModal({ units, data, canInvoice = false, close, o
   )
 }
 
+// The sale worked out in words, so it can be checked against ROM at a glance:
+// "14,000 lb = 6.25 gross tons × $190 = $1,187.50". She always types pounds;
+// the kind of ton comes from the sales order's price.
+const TON_NAMES = { per_nt: 'net tons', per_ton: 'net tons', per_gt: 'gross tons', per_mt: 'metric tons' }
+function saleMath(lbs, price, priceUnit, b) {
+  if (priceUnit === 'flat') return <>Flat price, so weight doesn’t change it: <b>{money(price)}</b></>
+  const ton = TON_NAMES[priceUnit]
+  const each = `$${Number(price).toLocaleString(undefined, { maximumFractionDigits: 4 })}`
+  if (lbs == null || !b) return <>Sold at <b>{each} per {ton ? ton.slice(0, -1) : 'pound'}</b></>
+  const tons = ton ? (lbs / LB_PER[priceUnit]).toLocaleString(undefined, { maximumFractionDigits: 3 }) : null
+  return (<>
+    {lbs.toLocaleString()} lb {ton ? `= ${tons} ${ton} × ${each}` : `× ${each} per lb`} = <b>{money(b.sale.amount)}</b>
+    {b.adjustments.length > 0 && <span className="muted"> before deductions</span>}
+  </>)
+}
+
 function UnitSection({ unit, u, f, b, buyer, onChange }) {
   const req = docRequirements(unit)
   const source = unitDeductions(unit, buyer).from
@@ -256,16 +272,16 @@ function UnitSection({ unit, u, f, b, buyer, onChange }) {
   const price = unit.sales_order?.price
 
   return (<>
-    <div className="wt-step">Weights, in pounds</div>
-    <div className="wt-row wt-cols" aria-hidden="true"><span /><span>Gross</span><span>Tare</span><span>Net</span></div>
+    <div className="wt-step">Scale weights (type pounds)</div>
+    <div className="wt-row wt-cols" aria-hidden="true"><span /><span>Gross (loaded)</span><span>Tare (empty)</span><span>Net (trailer)</span></div>
     {wtRow('Scale ticket', 'The invoice uses this.', 'confirmed_gross', 'confirmed_tare', 'confirmed_net',
       realLbs(f.net_wt) != null && f.confirmed_net === '' && (
         <> <button type="button" className="textlink" onClick={() => onChange({ ...f, confirmed_gross: f.gross_wt, confirmed_tare: f.tare_wt, confirmed_net: f.net_wt })}>Same as ours</button></>
       ))}
     {wtRow('Our weight', 'Optional, to compare.', 'gross_wt', 'tare_wt', 'net_wt')}
+    {price != null && <div style={{ fontSize: 13.5, margin: '4px 0 2px' }}>{saleMath(lbs, price, unit.sales_order.price_unit, b)}</div>}
     <div className="fieldnote" style={{ margin: '2px 0 14px' }}>
-      {lbs != null ? <>Billing on <b>{lbs.toLocaleString()} lb</b>{realLbs(u.confirmed_net) == null && ' (our weight, until the scale ticket is entered)'}.</> : 'No weight yet.'}
-      {price != null && <> Sold at <b>{formatPrice(price, unit.sales_order.price_unit)}</b>.</>}
+      {lbs == null ? 'No weight yet.' : realLbs(u.confirmed_net) == null ? 'Using our weight until the scale ticket is entered.' : ''}
       {delta != null && <span style={Math.abs(delta) >= 10 ? { color: 'var(--error)' } : undefined}> Expected about {Number(ref).toLocaleString()} lb ({delta >= 0 ? '+' : ''}{delta.toFixed(1)}%).</span>}
     </div>
 
