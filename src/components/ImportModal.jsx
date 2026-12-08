@@ -51,8 +51,15 @@ export default function ImportModal({ parties, equipTypes, statuses = [], commod
   const readyOnPurchase = !!sourceParty && !sourceParty.ready_step_required
   const readyStatusId = statuses.find((s) => s.name === 'Ready — Sales Required')?.id
   const resolveSite = (loc, addr) => {
-    const l = String(loc || '').trim(); if (!l) return null
-    let hits = /^\d{3,5}$/.test(l) ? sourceSites.filter((c) => siteCode(c.name) === l) : sourceSites.filter((c) => c.name.toLowerCase().includes(l.toLowerCase()))
+    const l = String(loc || '').trim()
+    let hits = !l ? [] : /^\d{3,5}$/.test(l) ? sourceSites.filter((c) => siteCode(c.name) === l) : sourceSites.filter((c) => c.name.toLowerCase().includes(l.toLowerCase()))
+    // No site number on the sheet (or one we don't know): the address still
+    // says where it is. Take the fleet's site in that city, only if exactly one.
+    if (!hits.length && addr) {
+      const where = shortLocation(null, addr)
+      const inCity = where ? sourceSites.filter((c) => shortLocation(c.name, c.address) === where) : []
+      if (inCity.length === 1) hits = inCity
+    }
     // Two sites can share a code (Walmart 7048 = McCarran NV and Sparks NV).
     // Prefer the one whose NAME carries the sheet's city, then its address.
     if (hits.length > 1 && addr) {
@@ -126,19 +133,28 @@ export default function ImportModal({ parties, equipTypes, statuses = [], commod
     if (p.defaults?.commodity) setCommodityDefault(p.defaults.commodity)
     if (p.defaults?.rateUnit) setRateUnit(p.defaults.rateUnit)
   }
-  const load = async (rows) => {
+  const load = async (rows, name = '') => {
     if (!rows?.length) { setErr('Nothing to import.'); return }
     const h = findHeaderRow(rows)
     setGrid(rows); setHeaderIdx(h); setErr('')
     const p = profiles.find((x) => x.header_signature === headerSignature(rows[h] || []))
     if (p) applyProfile(p)
-    else { setMatched(null); setMapping(autoMap(rows[h] || [])); setRemember(true); setProfileName('') }
+    else {
+      setMatched(null); setMapping(autoMap(rows[h] || [])); setRemember(true); setProfileName('')
+      // The supplier changed their columns (Walmart's December sheet did), so
+      // no saved layout matched. Still work out who it's from: a fleet we've
+      // imported before, named in the file name or the rows above the header.
+      const text = `${name} ${rows.slice(0, h).flat().join(' ')}`.toLowerCase()
+      const known = profiles.map((x) => suppliers.find((s) => s.id === x.supplier_party_id)).filter(Boolean)
+      const guess = known.find((s) => { const w = s.name.toLowerCase().split(/[^a-z0-9]+/)[0]; return w.length > 2 && text.includes(w) })
+      if (guess) setSourceId(guess.id)
+    }
   }
   const loadPaste = () => load(parseText(paste))
   const loadFile = async (file) => {
     if (!file) return
     setFileName(file.name); setBusy(true)
-    try { await load(await parseFile(file)) } catch (e) { setErr(e.message) }
+    try { await load(await parseFile(file), file.name) } catch (e) { setErr(e.message) }
     setBusy(false)
   }
 
@@ -241,10 +257,11 @@ export default function ImportModal({ parties, equipTypes, statuses = [], commod
               </select>
             </div>
             <div className="field">
-              <label>Source (fleet) — applied to every row</label>
+              <label>Bought from (fleet) *</label>
               <SearchSelect placeholder="Type to find the fleet…" style={{ width: '100%' }}
                 options={suppliers.map((s) => ({ id: s.id, label: s.name }))}
                 value={sourceId} onChange={setSourceId} />
+              {!sourceId && <div className="fieldnote" style={{ color: 'var(--error)' }}>Choose who these were bought from. It sets the pickup sites and whether they’re ready to sell.</div>}
             </div>
             <div className="field">
               <label>Default type (when the sheet has none)</label>
@@ -309,7 +326,7 @@ export default function ImportModal({ parties, equipTypes, statuses = [], commod
           </p>
           <div className="form-actions">
             <button className="btn ghost" onClick={() => { setGrid(null); setErr('') }}>Back</button>
-            <button className="btn" disabled={busy || selected.size === 0} onClick={doImport}>
+            <button className="btn" disabled={busy || selected.size === 0 || !sourceId} title={!sourceId ? 'Choose who these were bought from first' : undefined} onClick={doImport}>
               {busy ? 'Importing…' : `Import ${selected.size} unit${selected.size === 1 ? '' : 's'}`}
             </button>
           </div>

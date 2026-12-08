@@ -55,6 +55,7 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
   const [acting, setActing] = useState(false)
   const [reload, setReload] = useState(0)               // bump to refetch the current page
   const [colMenu, setColMenu] = useState(false)
+  const [upload, setUpload] = useState(null)            // { batch, count, status }: showing just one spreadsheet upload
 
   // debounce the search box so we don't query per keystroke
   const qTimer = useRef(null)
@@ -72,7 +73,7 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
   const statusName = statusFilter ? statuses.find((s) => s.id === statusFilter)?.name : null
 
   // ---- columns: a default set per status view, adjustable and remembered ----
-  const viewKey = statusName || view
+  const viewKey = upload ? 'upload' : statusName || view
   const [cols, setCols] = useState(() => loadColumns(viewKey))
   useEffect(() => { setCols(loadColumns(viewKey)); setColMenu(false) }, [viewKey])
   const toggleCol = (key) => {
@@ -82,7 +83,9 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
 
   const filters = useMemo(() => {
     const f = { sourceId: sourceId || null, buyerId: buyerId || null, equipTypeId: equipTypeId || null, q: debouncedQ }
-    if (statusFilter) {
+    if (upload) {
+      f.importBatch = upload.batch           // just what was uploaded, whatever its status
+    } else if (statusFilter) {
       f.statusIds = [statusFilter]           // rail click / status dropdown overrides the view
     } else if (view === 'active') {
       f.notStatusIds = closedId ? [closedId] : []
@@ -92,7 +95,9 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
       f.attention = true
     }
     return f
-  }, [statusFilter, view, sourceId, buyerId, equipTypeId, debouncedQ, closedId])
+  }, [upload, statusFilter, view, sourceId, buyerId, equipTypeId, debouncedQ, closedId])
+  // Picking a status on the rail (outside this screen) leaves the upload view.
+  useEffect(() => { if (statusFilter) setUpload(null) }, [statusFilter])
 
   useEffect(() => {
     let cancelled = false
@@ -217,7 +222,9 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
         {u.missing && <span className="tag" style={{ marginLeft: 6, color: 'var(--error)', borderColor: 'var(--error)' }}>MIA</span>}
       </>)
       case 'vin': return u.vin ? <span className="mono">{u.vin}</span> : dash
-      case 'type': return u.equipment_type?.name || dash
+      // Kat (Dec 8): the code is the identifier (7054-53SR vs 7048-48TRAIL are
+      // both "Long Straight Rail"). The name shows only when there is no code.
+      case 'type': return u.commodity_code ? <span className="mono">{u.commodity_code}</span> : (u.equipment_type?.name || dash)
       case 'commodity': return u.commodity_code ? <span className="mono">{u.commodity_code}</span> : dash
       case 'make': return u.make?.name || dash
       case 'model_year': return u.model_year || dash
@@ -262,13 +269,13 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
         <h2>Inventory</h2>
         <span className="sub">
           {loading ? 'loading…' : `${result.count.toLocaleString()} unit${result.count === 1 ? '' : 's'}`}
-          {statusName && <span className="muted"> · {statusName}</span>}
+          {upload ? <span className="muted"> · this upload</span> : statusName && <span className="muted"> · {statusName}</span>}
         </span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, position: 'relative' }}>
           <button className="btn ghost sm" onClick={() => setColMenu((v) => !v)}>Columns ▾</button>
           {colMenu && (
             <div className="colmenu" onMouseLeave={() => setColMenu(false)}>
-              <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>Columns for <b>{statusName || VIEWS.find((v) => v.key === view)?.label}</b></div>
+              <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>Columns for <b>{upload ? 'an upload' : statusName || VIEWS.find((v) => v.key === view)?.label}</b></div>
               {Object.entries(COLUMNS).map(([key, c]) => (
                 <label key={key} className="checkline" style={{ padding: '2px 0' }}>
                   <input type="checkbox" checked={cols.includes(key)} onChange={() => toggleCol(key)} /> {c.label}
@@ -290,8 +297,8 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
       <div className="filters">
         {VIEWS.map((v) => (
           <span key={v.key}
-            className={'chip' + (view === v.key && !statusFilter ? ' on' : '')}
-            onClick={() => { setView(v.key); setStatusFilter(null); setPage(0) }}>
+            className={'chip' + (view === v.key && !statusFilter && !upload ? ' on' : '')}
+            onClick={() => { setUpload(null); setView(v.key); setStatusFilter(null); setPage(0) }}>
             {v.label}
           </span>
         ))}
@@ -323,7 +330,13 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
         )}
       </div>
 
-      {view === 'attention' && !statusFilter && (
+      {upload && (
+        <div className="banner" style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span>Showing only the <b>{upload.count} trailer{upload.count === 1 ? '' : 's'}</b> from the spreadsheet you just uploaded. Check the unit #, VIN, type, location and price.</span>
+          <button className="btn ghost sm" style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }} onClick={() => { setUpload(null); setPage(0) }}>Show all inventory</button>
+        </div>
+      )}
+      {view === 'attention' && !statusFilter && !upload && (
         <div className="banner" style={{ marginBottom: 10 }}>
           <b>Queue rules (provisional):</b> not ready at a supplier with no ready step (TJ: only FedEx Ground has one) · not ready over {ATTENTION.notReadyDays} days · ready but unsold over {ATTENTION.readyUnsoldDays} days · dispatched past its delivery ETA · delivered but uninvoiced over {ATTENTION.deliveredUninvoicedDays} days · delivered with a document missing · MIA · state unknown · imported with missing data.
           {overdueInvoices > 0 && <> Also <b>{overdueInvoices} overdue invoice{overdueInvoices === 1 ? '' : 's'}</b> — see the Invoices tab.</>}
@@ -420,7 +433,9 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
           close={() => setImporting(false)}
           onSaved={({ count, batch, backfill, status }) => {
             setImporting(false)
-            setNotice(`Imported ${count} unit${count === 1 ? '' : 's'} as ${status} (batch ${batch}).${backfill ? ` ${backfill} need data filled in — they’re in Needs attention.` : ''}`)
+            setNotice(`Imported ${count} unit${count === 1 ? '' : 's'} as ${status}.${backfill ? ` ${backfill} need something filled in.` : ''}`)
+            setStatusFilter(null); setSourceId(''); setBuyerId(''); setEquipTypeId(''); setQ(''); setSort({ col: null, dir: 'asc' }); setPage(0)
+            setUpload({ batch, count, status })
             refresh(); setReload((n) => n + 1)
           }} />
       )}

@@ -7,9 +7,9 @@ import * as XLSX from 'xlsx'
 export const FIELDS = [
   { key: 'unit_number',        label: 'Unit #',       aliases: ['unit #', 'unit number', 'unit', 'trailer #', 'trailer number', 'trailer', 'asset', 'asset #', 'equipment #', 'equipment', 'number'] },
   { key: 'vin',                label: 'VIN',          aliases: ['vin', 'vin #', 'serial', 'serial #'] },
-  { key: 'location',           label: 'Location',     aliases: ['pickup location', 'location', 'station', 'terminal', 'city', 'site', 'yard'] },
-  { key: 'address',            label: 'Address',      aliases: ['pickup address', 'address', 'street'] },
-  { key: 'purchase_price',     label: 'Purchase $',   aliases: ['mrc', 'bid', 'purchase price', 'price', 'amount', 'cost', 'total'] },
+  { key: 'location',           label: 'Location',     aliases: ['pickup location', 'location', 'location #', 'pickup loc', 'station', 'terminal', 'city', 'site', 'site #', 'yard', 'dc', 'dc #', 'dc number', 'store', 'store #', 'store number'] },
+  { key: 'address',            label: 'Address',      aliases: ['pickup address', 'address', 'street', 'dc address', 'store address', 'site address', 'location address'] },
+  { key: 'purchase_price',     label: 'Purchase $',   aliases: ['mrc', 'mrc bid', 'mrc price', 'bid', 'bid price', 'our bid', 'purchase price', 'price', 'amount', 'cost', 'total'] },
   { key: 'purchase_rate',      label: 'Rate',         aliases: ['rate', 'price/lb', '$/lb', 'per lb', '$/nt', '$/gt', 'per ton'] },
   { key: 'commodity_code',     label: 'Commodity',    aliases: ['commodity', 'commodity code', 'item code', 'item', 'code'] },
   { key: 'purchase_order_ref', label: 'PO ref',       aliases: ['po', 'po #', 'po number', 'purchase order', 'reference', 'ref'] },
@@ -60,10 +60,15 @@ export function findHeaderRow(rows) {
 export function autoMap(headers) {
   const map = {}
   const taken = new Set()
+  // Exact names for every field first, so a loose match ("DC Address" contains
+  // "dc") can't take a column that another field names exactly.
   for (const f of FIELDS) {
-    // exact alias first, then contains
-    let idx = headers.findIndex((h, i) => !taken.has(i) && f.aliases.includes(norm(h)))
-    if (idx < 0) idx = headers.findIndex((h, i) => !taken.has(i) && norm(h) && f.aliases.some((a) => norm(h).includes(a)))
+    const idx = headers.findIndex((h, i) => !taken.has(i) && f.aliases.includes(norm(h)))
+    if (idx >= 0) { map[f.key] = idx; taken.add(idx) }
+  }
+  for (const f of FIELDS) {
+    if (f.key in map) continue
+    const idx = headers.findIndex((h, i) => !taken.has(i) && norm(h) && f.aliases.some((a) => norm(h).includes(a)))
     if (idx >= 0) { map[f.key] = idx; taken.add(idx) }
   }
   return map

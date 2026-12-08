@@ -37,8 +37,10 @@ export const COLUMNS = {
 // View key → default column list. Keys match the status short names used
 // by the rail plus the Inventory quick views.
 export const DEFAULT_COLUMNS = {
-  'Purchased Not Ready':            ['bwt', 'unit_number', 'type', 'source', 'location', 'purchase_date', 'status'],
-  'Ready — Sales Required':         ['bwt', 'unit_number', 'type', 'source', 'location', 'ready_date', 'status'],
+  // Kat (Dec 8): VIN on the list so an upload can be checked without opening
+  // each trailer; Source came off (still available under Columns).
+  'Purchased Not Ready':            ['bwt', 'unit_number', 'vin', 'type', 'location', 'purchase_date', 'status'],
+  'Ready — Sales Required':         ['bwt', 'unit_number', 'vin', 'type', 'location', 'ready_date', 'status'],
   'Sold — Dispatch Required':       ['bwt', 'unit_number', 'type', 'location', 'sold_to', 'sales_order', 'sale_date', 'title', 'note', 'status'],
   'Dispatched — Delivery Required': ['bwt', 'unit_number', 'type', 'location', 'sold_to', 'dispatch', 'dispatch_date', 'pickup_date', 'delivery_eta', 'note', 'status'],
   'Delivered — Invoice Required':   ['bwt', 'unit_number', 'type', 'sold_to', 'sales_order', 'delivered_date', 'delivered_age', 'docs', 'status'],
@@ -49,6 +51,8 @@ export const DEFAULT_COLUMNS = {
   attention: ['bwt', 'unit_number', 'type', 'source', 'location', 'status'],
   closed:    ['bwt', 'unit_number', 'type', 'sold_to', 'sales_order', 'invoice', 'status'],
   all:       ['bwt', 'unit_number', 'type', 'source', 'location', 'status', 'sold_to', 'sales_order'],
+  // right after a spreadsheet upload: Kat's five things to check, plus who it was bought from
+  upload:    ['unit_number', 'vin', 'type', 'location', 'purchase_price', 'source', 'status'],
 }
 
 const KEY = (view) => `mrc.columns.${view}`
