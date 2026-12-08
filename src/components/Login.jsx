@@ -17,19 +17,8 @@ function Card({ children }) {
 export function SignIn({ onDone }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [err, setErr] = useState(linkError ? `${linkError}. Enter your email and use “Email me a password link” for a new one.` : '')
-  const [note, setNote] = useState('')
+  const [err, setErr] = useState(linkError ? `${linkError}. Ask Jason for a temporary password.` : '')
   const [busy, setBusy] = useState(false)
-
-  const sendLink = async () => {
-    setErr(''); setNote('')
-    if (!email.trim()) { setErr('Type your email above first.'); return }
-    setBusy(true)
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin })
-    setBusy(false)
-    if (error) { setErr(error.message); return }
-    setNote(`If ${email.trim()} has an account, a password link is on its way. Check junk mail too.`)
-  }
 
   const submit = async (e) => {
     e.preventDefault()
@@ -57,21 +46,15 @@ export function SignIn({ onDone }) {
         </div>
         <button className="btn" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
-      {note && <div className="banner" style={{ marginTop: 12, marginBottom: 0 }}>{note}</div>}
-      <div className="auth-note">
-        <button type="button" onClick={sendLink} disabled={busy}
-          style={{ background: 'none', border: 0, textDecoration: 'underline', color: 'inherit', cursor: 'pointer' }}>
-          Forgot password? Email me a password link
-        </button>
-      </div>
-      <div className="auth-note">Accounts are created by the office — there is no self-signup.</div>
+      <div className="auth-note">Forgot your password, or need an account? Ask Jason.</div>
     </Card>
   )
 }
 
-// Arrived from an invite or password-reset email: choose a password before
-// going any further. Without this the link signed them in but left no password
-// to sign in with next time.
+// Signed in with a temporary password or an emailed link: choose a password
+// before going any further. There is deliberately no "email me a link" on the
+// sign-in page: the company mail filter (Barracuda) opens links to scan them,
+// which uses up Supabase's one-time links. See scripts/temp-password.mjs.
 export function SetPassword({ email, onDone }) {
   const [password, setPassword] = useState('')
   const [again, setAgain] = useState('')
@@ -84,7 +67,7 @@ export function SetPassword({ email, onDone }) {
     if (password.length < 10) { setErr('Use at least 10 characters.'); return }
     if (password !== again) { setErr('The two passwords don’t match.'); return }
     setBusy(true)
-    const { error } = await supabase.auth.updateUser({ password })
+    const { error } = await supabase.auth.updateUser({ password, data: { must_set_password: false } })
     setBusy(false)
     if (error) { setErr(error.message); return }
     passwordChosen()

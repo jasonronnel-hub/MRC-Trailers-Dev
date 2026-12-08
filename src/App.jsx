@@ -33,7 +33,8 @@ export default function App() {
       setStage('verify'); return
     }
     // After any two-factor check (Supabase requires it to change a password).
-    if (needsPassword()) { setStage('setpassword'); return }
+    // must_set_password: signed in with a temporary one (scripts/temp-password.mjs).
+    if (needsPassword() || session.user.user_metadata?.must_set_password) { setStage('setpassword'); return }
 
     let myRole = null
     try { myRole = await fetchMyRole() } catch { /* treated as no role */ }
