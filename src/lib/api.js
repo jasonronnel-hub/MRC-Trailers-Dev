@@ -631,7 +631,7 @@ const CAN = {
   createOrder: ['sales', 'admin'],
   editOrder: ['sales', 'admin', 'accounting'],
   attachUnits: ['sales', 'admin'],
-  createUnit: ['office', 'sales', 'logistics', 'admin'],
+  createUnit: ['office', 'sales', 'logistics', 'accounting', 'admin'],
   editUnit: ['office', 'sales', 'logistics', 'accounting', 'admin'],
   addNote: ['office', 'sales', 'logistics', 'accounting', 'admin'],
   // Not gatekept to logistics: if Kim's out, TJ or Janet need to keep

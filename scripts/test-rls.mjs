@@ -177,7 +177,18 @@ async function testInvoicePolicies() {
   const { data: v, error } = await acct.from('invoices')
     .insert({ invoice_number: 'INV-RLS-TEST', buyer_party_id: partyId, amount: 100, open: true }).select().single()
   check(!error, `accounting can create an invoice${error ? ' (err: ' + error.message + ')' : ''}`)
+  // Kathryn uploads the purchase spreadsheets (Jason, Dec 8).
+  const { data: nu, error: nue } = await acct.from('units').insert({ unit_number: 'RLS-ACCT-UNIT' }).select('id').single()
+  check(!nue, `accounting can add units${nue ? ' (err: ' + nue.message + ')' : ''}`)
+  if (nu?.id) {
+    await admin.from('status_log').delete().eq('unit_id', nu.id)
+    await admin.from('units').delete().eq('id', nu.id)
+  }
   await acct.auth.signOut()
+  const ro = await signedInClient('rls-test-readonly@mrc-test.invalid')
+  const { error: roe } = await ro.from('units').insert({ unit_number: 'RLS-RO-UNIT' })
+  check(!!roe, 'readonly CANNOT add units')
+  await ro.auth.signOut()
 
   const sales = await signedInClient('rls-test-sales@mrc-test.invalid')
   const { error: se } = await sales.from('invoices')

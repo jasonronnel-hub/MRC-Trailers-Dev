@@ -195,7 +195,7 @@ export default function ImportModal({ parties, equipTypes, statuses = [], commod
         }).catch(() => {})   // a failed save never blocks the import
       }
       const backfill = [...selected].filter((i) => parsed[i].issues.length).length
-      onSaved({ count: rows.length, batch, backfill })
+      onSaved({ count: rows.length, batch, backfill, status: readyOnPurchase && readyStatusId ? 'Ready — Sales Required' : 'Purchased Not Ready' })
     } catch (ex) { setErr(ex.message); setBusy(false) }
   }
 
