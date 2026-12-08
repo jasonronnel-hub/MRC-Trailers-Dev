@@ -16,6 +16,14 @@ import Assistant from './components/Assistant'
 
 const MFA_REQUIRED_ROLES = ['admin', 'accounting'] // Spec §5.1
 
+// Temporary, expiring pass past the setup screen (scripts/mfa-exempt.mjs).
+// app_metadata is writable only with the service key. Read fresh from the
+// server so turning it off takes effect on the next page load.
+async function mfaExempt() {
+  const { data } = await supabase.auth.getUser()
+  return Date.parse(data?.user?.app_metadata?.mfa_exempt_until ?? '') > Date.now()
+}
+
 // Auth stages: loading → signin → verify (existing MFA) → enroll (forced
 // MFA setup for admin/accounting) → norole | ready
 export default function App() {
@@ -44,7 +52,7 @@ export default function App() {
     if (MFA_REQUIRED_ROLES.includes(myRole)) {
       const { data: factors } = await supabase.auth.mfa.listFactors()
       const hasVerified = factors?.totp?.some((f) => f.status === 'verified')
-      if (!hasVerified) { setStage('enroll'); return }
+      if (!hasVerified && !(await mfaExempt())) { setStage('enroll'); return }
     }
     setStage('ready')
   }, [])
