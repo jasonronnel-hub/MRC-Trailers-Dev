@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { supabase, signOut } from './lib/supabase'
+import { supabase, signOut, needsPassword } from './lib/supabase'
 import { fetchAll, fetchMyRole, fetchStatusCounts, fetchInvoicedTotal } from './lib/api'
 import { kpiRange, kpiDefinition } from './lib/kpi'
-import { SignIn, MfaVerify, MfaEnroll, NoRole } from './components/Login'
+import { SignIn, SetPassword, MfaVerify, MfaEnroll, NoRole } from './components/Login'
 import Logo from './components/Logo'
 import PipelineRail from './components/PipelineRail'
 import Inventory from './components/Inventory'
@@ -32,6 +32,8 @@ export default function App() {
     if (aal && aal.nextLevel === 'aal2' && aal.currentLevel !== 'aal2') {
       setStage('verify'); return
     }
+    // After any two-factor check (Supabase requires it to change a password).
+    if (needsPassword()) { setStage('setpassword'); return }
 
     let myRole = null
     try { myRole = await fetchMyRole() } catch { /* treated as no role */ }
@@ -56,6 +58,7 @@ export default function App() {
 
   if (stage === 'loading') return <div className="auth-wrap"><span className="muted">Loading…</span></div>
   if (stage === 'signin') return <SignIn onDone={evaluate} />
+  if (stage === 'setpassword') return <SetPassword email={email} onDone={evaluate} />
   if (stage === 'verify') return <MfaVerify onDone={evaluate} />
   if (stage === 'enroll') return <MfaEnroll role={role} onDone={evaluate} />
   if (stage === 'norole') return <NoRole email={email} />

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { supabase, signOut } from '../lib/supabase'
+import { supabase, signOut, linkError, passwordChosen } from '../lib/supabase'
 import Logo from './Logo'
 
 function Card({ children }) {
@@ -17,8 +17,19 @@ function Card({ children }) {
 export function SignIn({ onDone }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [err, setErr] = useState('')
+  const [err, setErr] = useState(linkError ? `${linkError}. Enter your email and use “Email me a password link” for a new one.` : '')
+  const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+
+  const sendLink = async () => {
+    setErr(''); setNote('')
+    if (!email.trim()) { setErr('Type your email above first.'); return }
+    setBusy(true)
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin })
+    setBusy(false)
+    if (error) { setErr(error.message); return }
+    setNote(`If ${email.trim()} has an account, a password link is on its way. Check junk mail too.`)
+  }
 
   const submit = async (e) => {
     e.preventDefault()
@@ -46,7 +57,57 @@ export function SignIn({ onDone }) {
         </div>
         <button className="btn" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
+      {note && <div className="banner" style={{ marginTop: 12, marginBottom: 0 }}>{note}</div>}
+      <div className="auth-note">
+        <button type="button" onClick={sendLink} disabled={busy}
+          style={{ background: 'none', border: 0, textDecoration: 'underline', color: 'inherit', cursor: 'pointer' }}>
+          Forgot password? Email me a password link
+        </button>
+      </div>
       <div className="auth-note">Accounts are created by the office — there is no self-signup.</div>
+    </Card>
+  )
+}
+
+// Arrived from an invite or password-reset email: choose a password before
+// going any further. Without this the link signed them in but left no password
+// to sign in with next time.
+export function SetPassword({ email, onDone }) {
+  const [password, setPassword] = useState('')
+  const [again, setAgain] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (e) => {
+    e.preventDefault()
+    setErr('')
+    if (password.length < 10) { setErr('Use at least 10 characters.'); return }
+    if (password !== again) { setErr('The two passwords don’t match.'); return }
+    setBusy(true)
+    const { error } = await supabase.auth.updateUser({ password })
+    setBusy(false)
+    if (error) { setErr(error.message); return }
+    passwordChosen()
+    onDone()
+  }
+
+  return (
+    <Card>
+      <h2>Choose your password</h2>
+      <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>For <span className="mono">{email}</span>. At least 10 characters.</p>
+      {err && <div className="auth-err">{err}</div>}
+      <form onSubmit={submit}>
+        <input type="email" autoComplete="username" value={email} readOnly hidden />
+        <div className="field">
+          <label htmlFor="newpw">New password</label>
+          <input id="newpw" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required autoFocus />
+        </div>
+        <div className="field">
+          <label htmlFor="newpw2">Type it again</label>
+          <input id="newpw2" type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} required />
+        </div>
+        <button className="btn" disabled={busy}>{busy ? 'Saving…' : 'Save password'}</button>
+      </form>
     </Card>
   )
 }
