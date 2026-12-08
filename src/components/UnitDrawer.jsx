@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import Pill from './Pill'
 import { useNotes, PopupBanners, NotesList } from './Notes'
-import { fetchStatusLog, unitLocation } from '../lib/api'
+import { fetchStatusLog, unitLocation, realLbs, billableLbs } from '../lib/api'
 
 const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString())
 
@@ -32,7 +32,7 @@ function StatusHistory({ unitId, statuses }) {
   )
 }
 
-export default function UnitDrawer({ unit, statuses, role, close, onEdit, onWeights, onReady, onSell, onDispatch, onDeliver, onInvoice }) {
+export default function UnitDrawer({ unit, statuses, role, close, onEdit, onWeights, onReady, onSell, onDispatch, onDeliver, weightsLabel }) {
   const notesState = useNotes('unit', unit?.id)
   if (!unit) return null
   return (
@@ -48,8 +48,7 @@ export default function UnitDrawer({ unit, statuses, role, close, onEdit, onWeig
             {onSell && <button className={'btn sm' + (onReady ? ' ghost' : '')} onClick={onSell}>Sell…</button>}
             {onDispatch && <button className="btn sm" onClick={onDispatch}>Dispatch…</button>}
             {onDeliver && <button className="btn sm" onClick={onDeliver}>Mark delivered</button>}
-            {onInvoice && <button className="btn sm" onClick={onInvoice}>Invoice…</button>}
-            {onWeights && <button className="btn ghost sm" onClick={onWeights}>Weights…</button>}
+            {onWeights && <button className={weightsLabel ? 'btn sm' : 'btn ghost sm'} onClick={onWeights}>{weightsLabel || 'Weights…'}</button>}
             {onEdit && <button className="btn ghost sm" onClick={onEdit}>Edit</button>}
             <button className="x" onClick={close} aria-label="Close" style={{ marginLeft: 0 }}>×</button>
           </div>
@@ -120,8 +119,10 @@ export default function UnitDrawer({ unit, statuses, role, close, onEdit, onWeig
               {(unit.net_wt != null || unit.confirmed_net != null) && (<>
                 <dt>Weights</dt>
                 <dd>
-                  {unit.net_wt != null && <>net {fmt(unit.net_wt)}{unit.wt_um ? ` ${unit.wt_um}` : ''}</>}
-                  {unit.confirmed_net != null && <span className="muted"> · confirmed {fmt(unit.confirmed_net)}</span>}
+                  {billableLbs(unit) == null ? <span className="muted">no scale weight yet</span> : [
+                    realLbs(unit.net_wt) != null && `net ${fmt(unit.net_wt)} lb`,
+                    realLbs(unit.confirmed_net) != null && `confirmed ${fmt(unit.confirmed_net)} lb`,
+                  ].filter(Boolean).join(' · ')}
                 </dd>
               </>)}
               {(unit.deliver_wt_ref || unit.purch_ticket_ref || unit.sales_ticket_ref) && (<>

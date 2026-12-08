@@ -15,7 +15,7 @@ export const UNIT_SELECT = `
   condition_comments, ref_weight_lbs, title_received, title_sent_date, title_tracking_num, voided, missing,
   purchase_location, purchase_location_address, sale_location, sale_cust_ref,
   deliver_wt_ref, purch_ticket_ref, sales_ticket_ref, wt_um, material_type,
-  gross_wt, tare_wt, net_wt, confirmed_net, tire_count,
+  gross_wt, tare_wt, net_wt, confirmed_gross, confirmed_tare, confirmed_net, tire_count, billing_deductions,
   purchase_date, ready_date, sold_date, dispatch_date, completion_date, commodity_code, import_batch,
   purchase_order_ref, purchase_rate, purchase_rate_unit,
   scheduled_date, pickup_date, title_received_date, replacement_for,
@@ -28,7 +28,8 @@ export const UNIT_SELECT = `
   title_type:title_types ( name ),
   source:parties!units_source_party_id_fkey ( id, name, ready_step_required ),
   sold_to:parties!units_sold_to_party_id_fkey ( id, name ),
-  sales_order:sales_orders ( id, order_number, customer_reference, price, price_unit ),
+  sales_order:sales_orders ( id, order_number, customer_reference, price, price_unit,
+    deductions:order_deductions ( id, description, kind, basis, rate, category, direction ) ),
   dispatch:dispatches ( id, dispatch_number, scheduled_pickup, delivery_eta ),
   invoice:invoices ( id, invoice_number, open )
 `
@@ -476,7 +477,7 @@ export async function resolveInvoiceDispute(id) {
 }
 
 import { LB_PER } from './pricing'
-export { LB_PER, suggestedUnitAmount, unitInvoiceBreakdown } from './pricing'
+export { LB_PER, suggestedUnitAmount, unitInvoiceBreakdown, realLbs, billableLbs, needsWeight, unitDeductions } from './pricing'
 
 // ---- dispatch (Phase 3 strawman — workflow provisional until Kim's pass) ----
 
@@ -541,7 +542,11 @@ export async function invoiceUnits({ invoice, invoiceId, unitIds, lines = [] }) 
   let id = invoiceId
   let invoice_number = null
   if (!id) {
-    const { data, error } = await supabase.from('invoices').insert(invoice).select('id, invoice_number').single()
+    // Number it from the database, not the page's copy of the list: that copy
+    // is still reloading when two invoices are made back to back.
+    const { data: latest, error: le } = await supabase.from('invoices').select('invoice_number').like('invoice_number', 'INV-%').order('id', { ascending: false }).limit(50)
+    if (le) throw le
+    const { data, error } = await supabase.from('invoices').insert({ ...invoice, invoice_number: nextInvoiceNumber(latest) }).select('id, invoice_number').single()
     if (error) throw error
     id = data.id; invoice_number = data.invoice_number
   }

@@ -11,6 +11,24 @@ export const LB_PER = {
   per_ton: 2000,         // legacy alias
 }
 
+// ROM files a trailer as "1 EA" until it crosses a scale, so 230 of 233
+// delivered ROM units carry a net weight of 1. Nothing MRC sells weighs under
+// 500 lb: below that it is a placeholder, not a weight.
+export const realLbs = (n) => (n != null && n !== '' && Number(n) >= 500 ? Number(n) : null)
+export const billableLbs = (u) => realLbs(u.confirmed_net) ?? realLbs(u.net_wt)
+
+// Sold by weight but nothing to multiply the price by: not invoiceable yet.
+export const needsWeight = (u) => u.sales_order?.price != null && u.sales_order.price_unit !== 'flat' && billableLbs(u) == null
+
+// Which deductions apply to this trailer. Its own list (entered with the
+// weights) wins, then the sales order's, then the buyer's standard schedule.
+export function unitDeductions(u, buyer) {
+  if (Array.isArray(u.billing_deductions)) return { from: 'unit', rows: u.billing_deductions }
+  if (u.sales_order?.deductions?.length) return { from: 'order', rows: u.sales_order.deductions }
+  if (buyer?.deduction_model === 'standard' && buyer.deductions?.length) return { from: 'buyer', rows: buyer.deductions }
+  return { from: 'none', rows: [] }
+}
+
 // Suggested invoice amount from a unit's SO pricing — a HELPER for Katherine,
 // never authoritative (settlement weights/deductions are her Phase 3b domain).
 //
@@ -23,7 +41,7 @@ export function suggestedUnitAmount(u, deductions = []) {
   const unit = u.sales_order?.price_unit
   if (price == null) return null
   if (unit === 'flat') return applyDollarDeductions(Number(price), u, deductions)
-  let wt = u.confirmed_net ?? u.net_wt
+  let wt = billableLbs(u)
   if (wt == null) return null
   for (const d of deductions) {
     if (d.kind !== 'weight') continue
@@ -61,6 +79,7 @@ export function unitInvoiceBreakdown(u, deductions = []) {
   if (price == null) return null
   const adjustments = []
   const skipped = []   // per-tire rules that can't apply because the unit has no tire count
+  const noEffect = []  // pound-based rules on a flat price
   const push = (d, amount, detail) => adjustments.push({
     category: d.category || null, direction: d.direction === 'add' ? 'add' : 'deduct',
     description: d.description || 'Adjustment', detail, amount,
@@ -70,8 +89,9 @@ export function unitInvoiceBreakdown(u, deductions = []) {
   let base, billable = null, usd = 0, weightLabel = null
   if (unit === 'flat') {
     base = Number(price)
+    for (const d of deductions) if (d.kind === 'weight' || d.basis === 'per_lb') noEffect.push(d.description || 'Adjustment')
   } else {
-    const wt = u.confirmed_net ?? u.net_wt
+    const wt = billableLbs(u)
     if (wt == null) return null
     const perLb = LB_PER[unit]
     const usdPerLb = perLb ? Number(price) / perLb : Number(price)
@@ -106,6 +126,6 @@ export function unitInvoiceBreakdown(u, deductions = []) {
   if (total < 0) { adjustments.push({ category: null, direction: 'add', description: 'Floor at $0', detail: null, amount: -total }); total = 0 }
   return {
     sale: { description: 'Sale', detail: unit === 'flat' ? 'flat price' : weightLabel, amount: base },
-    adjustments, skipped, total, usdPerLb: usd,
+    adjustments, skipped, noEffect, total, usdPerLb: usd,
   }
 }

@@ -19,7 +19,7 @@ export function deductionLabel(d) {
   return `${d.description} ${sign}${amt}${basis}`
 }
 
-export default function DeductionsEditor({ rows, onChange, compact = false }) {
+export default function DeductionsEditor({ rows, onChange, compact = false, addLabel }) {
   const set = (i, key, value) => {
     const next = rows.slice()
     next[i] = { ...next[i], [key]: value }
@@ -31,31 +31,31 @@ export default function DeductionsEditor({ rows, onChange, compact = false }) {
   return (
     <div>
       {rows.map((d, i) => (
-        <div key={d.id ?? `new-${i}`} style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center' }}>
-          <select style={{ flex: 1.4 }} value={d.direction || 'deduct'} onChange={(e) => set(i, 'direction', e.target.value)} title="Deduct (tires, wood, fees) or add (extra strap, extra metal)">
-            <option value="deduct">− deduct</option>
-            <option value="add">+ add</option>
+        <div key={d.id ?? `new-${i}`} className="ded-row">
+          <select aria-label="Deduct or add" value={d.direction || 'deduct'} onChange={(e) => set(i, 'direction', e.target.value)} title="Deduct (tires, wood, fees) or add (extra strap, extra metal)">
+            <option value="deduct">− Deduct</option>
+            <option value="add">+ Add</option>
           </select>
-          <select style={{ flex: 1.6 }} value={d.category || ''} onChange={(e) => set(i, 'category', e.target.value)}>
-            <option value="">category</option>
+          <select aria-label="Category" value={d.category || ''} onChange={(e) => set(i, 'category', e.target.value)}>
+            <option value="">Category</option>
             {CATEGORIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
-          <input style={{ flex: 3 }} placeholder="Description (Wood floor, Tires…)" value={F(d.description)} onChange={(e) => set(i, 'description', e.target.value)} />
-          <select style={{ flex: 2 }} value={d.kind} onChange={(e) => set(i, 'kind', e.target.value)}>
+          <input className="desc" aria-label="Description" placeholder="Description (wood floor, bad tires…)" value={F(d.description)} onChange={(e) => set(i, 'description', e.target.value)} />
+          <button type="button" className="rm" aria-label="Remove this line" title="Remove" onClick={() => remove(i)}>×</button>
+          <input aria-label="Amount" type="number" step="any" min="0" placeholder="Amount" value={F(d.rate)} onChange={(e) => set(i, 'rate', e.target.value)} />
+          <select aria-label="Pounds or dollars" value={d.kind} onChange={(e) => set(i, 'kind', e.target.value)}>
             <option value="weight">lbs</option>
             <option value="dollars">dollars</option>
           </select>
-          <select style={{ flex: 2 }} value={d.basis} onChange={(e) => set(i, 'basis', e.target.value)}>
-            <option value="per_unit">per unit</option>
+          <select aria-label="Per" value={d.basis} onChange={(e) => set(i, 'basis', e.target.value)}>
+            <option value="per_unit">per trailer</option>
             <option value="per_tire">per tire</option>
             {d.kind === 'dollars' && <option value="per_lb">per lb</option>}
           </select>
-          <input style={{ flex: 2 }} type="number" step="any" min="0" placeholder="Rate" value={F(d.rate)} onChange={(e) => set(i, 'rate', e.target.value)} />
-          <button type="button" title="Remove" style={{ background: 'none', border: 0, color: 'var(--ink-soft)', fontSize: 14 }} onClick={() => remove(i)}>×</button>
         </div>
       ))}
       <button type="button" className="btn ghost sm" onClick={() => onChange([...rows, newDeduction()])}>
-        {compact ? '+ Adjustment' : '+ Add adjustment'}
+        {addLabel || (compact ? '+ Adjustment' : '+ Add adjustment')}
       </button>
     </div>
   )

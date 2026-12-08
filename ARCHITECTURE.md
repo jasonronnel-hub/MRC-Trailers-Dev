@@ -126,6 +126,13 @@ and TrailerTypeInvID; ROM's free-text item lands in `detail_notes`.
 `units.purchase_date` = BrokerWTHDR.CreatedDate; `sold_date` = the order's date
 (in-app: set by the attach trigger).
 
+**Weights & invoice is one screen** (Jason, Dec 8; `WeightsModal.jsx`):
+weights, documents, deduction lines, then Create invoice. `units.billing_deductions`
+holds a trailer's own lines (NULL = follow the sales order's, else the buyer's
+standard ones; see `unitDeductions`). A net under 500 lb is ROM's "1 EA"
+placeholder, not a weight (`realLbs`), and a weight-priced trailer cannot be
+invoiced without a real one. The Invoices tab is for after: paid, disputes, lost.
+
 **Who creates accounts** (Jason, Oct 28): office, sales and admin can create
 parties (migration 20260825100032 — was office/admin, the old "only Janet
 creates accounts" rule). Banking stays accounting/admin. Janet used to be the

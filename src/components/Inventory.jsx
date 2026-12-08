@@ -6,7 +6,6 @@ import WeightsModal from './WeightsModal'
 import ImportModal from './ImportModal'
 import SellModal from './SellModal'
 import DispatchForm from './DispatchForm'
-import InvoiceModal from './InvoiceModal'
 import SearchSelect from './SearchSelect'
 import { can, fetchUnitsPage, unitLocation, markUnitsReady, markUnitsDelivered } from '../lib/api'
 import { COLUMNS, loadColumns, saveColumns, resetColumns } from '../lib/columns'
@@ -14,11 +13,6 @@ import { ATTENTION, cutoffs, attentionReasons, needsBackfill, docsMissing, noRea
 import { isOverdue } from '../lib/ar'
 
 const PAGE_SIZE = 50
-
-// App remounts this screen when data refreshes (key={refreshKey}), which
-// wiped the "Sold 2 units…" banner before anyone read it. Park the message
-// here across the remount.
-let pendingNotice = ''
 
 // After a sale, jump to the Sold view so the units are seen landing where
 // they went (Jason, Sept 2026). Set to 'stay' to keep the pre-Sept behaviour
@@ -52,13 +46,12 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
   const [err, setErr] = useState('')
   const [drawerUnit, setDrawerUnit] = useState(null)
   const [formUnit, setFormUnit] = useState(null)
-  const [weightsUnit, setWeightsUnit] = useState(null)
+  const [weighing, setWeighing] = useState(null)        // array of units for the Weights & invoice screen
   const [importing, setImporting] = useState(false)
-  const [notice, setNotice] = useState(() => { const n = pendingNotice; pendingNotice = ''; return n })
+  const [notice, setNotice] = useState('')
   const [selected, setSelected] = useState(new Map())   // id -> unit; survives paging/search
   const [selling, setSelling] = useState(null)          // array of units for the Sell modal
   const [dispatching, setDispatching] = useState(null)  // array of units for the Dispatch form
-  const [invoicing, setInvoicing] = useState(null)      // array of units for the Invoice modal
   const [acting, setActing] = useState(false)
   const [reload, setReload] = useState(0)               // bump to refetch the current page
   const [colMenu, setColMenu] = useState(false)
@@ -174,7 +167,6 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
   const anyAction = (canReady && allNotReady) || (canSell && allSellable) || (canDispatch && allDispatchable) || (canDeliver && allDeliverable) || (canInvoice && allInvoiceable)
 
   const done = (msg, nextStatus) => {
-    pendingNotice = msg
     setSelected(new Map()); setDrawerUnit(null); refresh(); setReload((n) => n + 1); setNotice(msg)
     if (nextStatus) { setView('active'); setStatusFilter(sid(nextStatus)); setPage(0) }
   }
@@ -199,7 +191,7 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
     done(`Dispatched ${count} unit${count === 1 ? '' : 's'} on ${dispatchNumber}${haulerName ? ` with ${haulerName}` : ''} — now Dispatched — Delivery Required.`, 'Dispatched — Delivery Required')
   }
   const invoiced = ({ invoiceNumber, buyerName, count }) => {
-    setInvoicing(null)
+    setWeighing(null)
     done(`Invoiced ${count} unit${count === 1 ? '' : 's'} to ${buyerName} on ${invoiceNumber} — now Invoiced — Closed.`, 'Invoiced — Closed')
   }
   const sold = ({ orderNumber, buyerName, count }) => {
@@ -347,7 +339,7 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
             {canSell && allSellable && <button className={'btn sm' + (allNotReady ? ' ghost' : '')} onClick={() => setSelling(sel)}>Sell {selected.size} unit{selected.size === 1 ? '' : 's'}…</button>}
             {canDispatch && allDispatchable && <button className="btn sm" onClick={() => setDispatching(sel)}>Dispatch {selected.size} unit{selected.size === 1 ? '' : 's'}…</button>}
             {canDeliver && allDeliverable && <button className="btn sm" disabled={acting} onClick={() => markDelivered(sel)}>{acting ? 'Working…' : `Mark ${selected.size} delivered`}</button>}
-            {canInvoice && allInvoiceable && <button className="btn sm" onClick={() => setInvoicing(sel)}>Invoice {selected.size} unit{selected.size === 1 ? '' : 's'}…</button>}
+            {canInvoice && allInvoiceable && <button className="btn sm" onClick={() => setWeighing(sel)}>Weights & invoice ({selected.size})…</button>}
             {!anyAction && <span className="muted" style={{ fontSize: 12.5 }}>Mixed selection — pick units at the same stage.</span>}
             <button className="btn ghost sm" onClick={() => setSelected(new Map())}>Clear</button>
           </span>
@@ -400,15 +392,12 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
       {drawerUnit && (
         <UnitDrawer unit={drawerUnit} statuses={statuses} role={role} close={() => setDrawerUnit(null)}
           onEdit={can(role, 'editUnit') ? () => setFormUnit(drawerUnit) : null}
-          onWeights={can(role, 'editUnit') ? () => setWeightsUnit(drawerUnit) : null}
+          onWeights={can(role, 'editUnit') ? () => setWeighing([drawerUnit]) : null}
           onReady={canReady && notReady(drawerUnit) ? () => markReady([drawerUnit]) : null}
           onSell={canSell && sellable(drawerUnit) ? () => setSelling([drawerUnit]) : null}
           onDispatch={canDispatch && dispatchable(drawerUnit) ? () => setDispatching([drawerUnit]) : null}
           onDeliver={canDeliver && deliverable(drawerUnit) ? () => markDelivered([drawerUnit]) : null}
-          onInvoice={canInvoice && invoiceable(drawerUnit) ? () => setInvoicing([drawerUnit]) : null} />
-      )}
-      {invoicing && (
-        <InvoiceModal units={invoicing} data={data} close={() => setInvoicing(null)} onSaved={invoiced} />
+          weightsLabel={canInvoice && invoiceable(drawerUnit) ? 'Weights & invoice…' : null} />
       )}
       {dispatching && (
         <DispatchForm units={dispatching} dispatches={data.dispatches} parties={parties} close={() => setDispatching(null)} onSaved={dispatched} />
@@ -416,10 +405,9 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
       {selling && (
         <SellModal units={selling} data={data} role={role} refresh={refresh} close={() => setSelling(null)} onSaved={sold} />
       )}
-      {weightsUnit && (
-        <WeightsModal unit={weightsUnit}
-          close={() => setWeightsUnit(null)}
-          onSaved={() => { setWeightsUnit(null); setDrawerUnit(null); refresh() }} />
+      {weighing && (
+        <WeightsModal units={weighing} data={data} canInvoice={canInvoice} close={() => setWeighing(null)} onInvoiced={invoiced}
+          onSaved={() => { setWeighing(null); done('Saved.') }} />
       )}
       {formUnit && (
         <UnitForm unit={formUnit === 'new' ? null : formUnit}

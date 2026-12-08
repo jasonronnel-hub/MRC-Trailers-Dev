@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase, signOut, needsPassword } from './lib/supabase'
 import { fetchAll, fetchMyRole, fetchStatusCounts, fetchInvoicedTotal } from './lib/api'
 import { kpiRange, kpiDefinition } from './lib/kpi'
@@ -83,11 +83,13 @@ function Shell({ role, email }) {
   const [tab, setTab] = useState('inventory')
   const [statusFilter, setStatusFilter] = useState(null)
 
+  const loaded = useRef(false)
   const refresh = useCallback(
     () => {
       const range = kpiRange()
       return Promise.all([fetchAll(), fetchStatusCounts(), fetchInvoicedTotal(range.from, range.to).catch(() => null)])
         .then(([d, c, inv]) => {
+          loaded.current = true
           setData(d); setCounts(c); setRefreshKey((k) => k + 1)
           if (inv) setKpi({
             value: `$${Math.round(inv.total).toLocaleString()}`,
@@ -95,13 +97,15 @@ function Shell({ role, email }) {
             title: `${inv.count} invoices. ${kpiDefinition(range)}`,
           })
         })
-        .catch((e) => setErr(e.message))
+        // First load: nothing to show, so say why. Later reloads run behind
+        // whatever the person is typing: keep the last good data instead.
+        .catch((e) => { if (loaded.current) console.warn('Background refresh failed:', e.message); else setErr(e.message) })
     },
     [],
   )
   useEffect(() => { refresh() }, [refresh])
 
-  if (err) return <div className="auth-wrap"><div className="auth-err">Couldn’t load data: {err}</div></div>
+  if (err) return <div className="auth-wrap"><div className="auth-card"><div className="auth-err">Couldn’t load data: {err}</div><button className="btn" onClick={() => window.location.reload()}>Try again</button></div></div>
   if (!data) return <div className="auth-wrap"><span className="muted">Loading…</span></div>
 
   const { statuses, parties, orders } = data
@@ -144,7 +148,7 @@ function Shell({ role, email }) {
 
         <div className="main">
           {tab === 'inventory' && (
-            <Inventory key={refreshKey} {...screenProps} statusFilter={statusFilter} setStatusFilter={setStatusFilter} />
+            <Inventory {...screenProps} statusFilter={statusFilter} setStatusFilter={setStatusFilter} />
           )}
           {tab === 'buyers' && <Buyers {...screenProps} />}
           {tab === 'orders' && <Orders {...screenProps} />}

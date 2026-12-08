@@ -4,7 +4,7 @@ import Pill from './Pill'
 import {
   can, saveInvoice, nextInvoiceNumber, fetchInvoiceUnits,
   invoiceUnits, markInvoicePaid, fetchUnitsPage, suggestedUnitAmount, saveUnit,
-  unitInvoiceBreakdown, breakdownsToLines, fetchInvoiceLines,
+  unitInvoiceBreakdown, breakdownsToLines, fetchInvoiceLines, unitDeductions, billableLbs, needsWeight,
   flagInvoiceDispute, resolveInvoiceDispute, markInvoiceLost, unmarkInvoiceLost,
 } from '../lib/api'
 import { isOverdue, daysPastDue, dueDate, AR_RULES } from '../lib/ar'
@@ -31,12 +31,7 @@ export default function Invoices({ data, role, refresh }) {
   const [lostInv, setLostInv] = useState(null)
 
   const writable = can(role, 'editInvoice')
-  // Standard-model buyers get their schedule auto-applied to suggestions;
-  // 'variable' buyers negotiate per deal, so nothing is assumed.
-  const buyerDeductions = (inv) => {
-    const buyer = parties.find((p) => p.id === inv.buyer?.id)
-    return buyer?.deduction_model === 'standard' ? (buyer.deductions || []) : []
-  }
+  const buyerOf = (inv) => parties.find((p) => p.id === inv.buyer?.id)
   const saved = () => { setFormInv(null); setAttachInv(null); setPayInv(null); setDisputeInv(null); setLostInv(null); setDrawerInv(null); refresh() }
   const disputedCount = invoices.filter((i) => i.disputed).length
   // Overdue = open, not disputed, not lost, past due date (+ grace). Due
@@ -63,7 +58,7 @@ export default function Invoices({ data, role, refresh }) {
     <div>
       <div className="pagehead">
         <h2>Invoices</h2>
-        <span className="sub">strawman for Katherine — open = money not received</span>
+        <span className="sub">open = money not received. To invoice a delivered trailer, use Weights & invoice in Inventory</span>
         {can(role, 'createInvoice') && (
           <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => setFormInv('new')}>+ New invoice</button>
         )}
@@ -126,8 +121,8 @@ export default function Invoices({ data, role, refresh }) {
       )}
 
       {drawerInv && (
-        <InvoiceDrawer invoice={drawerInv} writable={writable} role={role}
-          deductions={buyerDeductions(drawerInv)}
+        <InvoiceDrawer invoice={drawerInv} writable={writable} role={role} data={data}
+          buyer={buyerOf(drawerInv)}
           close={() => setDrawerInv(null)}
           onEdit={() => setFormInv(drawerInv)}
           onAttach={() => setAttachInv(drawerInv)}
@@ -144,7 +139,7 @@ export default function Invoices({ data, role, refresh }) {
       )}
       {attachInv && (
         <AttachToInvoiceModal invoice={attachInv} statuses={statuses}
-          deductions={buyerDeductions(attachInv)}
+          buyer={buyerOf(attachInv)}
           close={() => setAttachInv(null)} onSaved={saved} />
       )}
       {payInv && <MarkPaidModal invoice={payInv} close={() => setPayInv(null)} onSaved={saved} />}
@@ -191,7 +186,7 @@ function InvoiceLines({ lines, units, amount }) {
   )
 }
 
-function InvoiceDrawer({ invoice: i, writable, role, deductions = [], buyerTerms, close, onEdit, onAttach, onPay, onDispute, onResolve, onLost, onUnlost }) {
+function InvoiceDrawer({ invoice: i, writable, role, data, buyer, buyerTerms, close, onEdit, onAttach, onPay, onDispute, onResolve, onLost, onUnlost }) {
   const late = i.open && !i.lost ? daysPastDue(i, buyerTerms) : null
   const [units, setUnits] = useState(null)
   const [weightsUnit, setWeightsUnit] = useState(null)
@@ -201,7 +196,7 @@ function InvoiceDrawer({ invoice: i, writable, role, deductions = [], buyerTerms
   const loadLines = () => fetchInvoiceLines(i.id).then(setLines).catch(() => setLines([]))
   useEffect(() => { loadUnits(); loadLines() }, [i.id, i.amount])   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const suggested = (units || []).reduce((s, u) => s + (suggestedUnitAmount(u, deductions) ?? 0), 0)
+  const suggested = (units || []).reduce((s, u) => s + (suggestedUnitAmount(u, unitDeductions(u, buyer).rows) ?? 0), 0)
 
   const exportCsv = () => {
     const header = 'unit_number,vin,type,net_wt,confirmed_net,so,price,price_unit,suggested_amount'
@@ -209,7 +204,7 @@ function InvoiceDrawer({ invoice: i, writable, role, deductions = [], buyerTerms
       u.unit_number ?? '', u.vin ?? '', u.equipment_type?.name ?? '',
       u.net_wt ?? '', u.confirmed_net ?? '',
       u.sales_order?.order_number ?? '', u.sales_order?.price ?? '', u.sales_order?.price_unit ?? '',
-      suggestedUnitAmount(u, deductions)?.toFixed(2) ?? '',
+      suggestedUnitAmount(u, unitDeductions(u, buyer).rows)?.toFixed(2) ?? '',
     ].map((v) => `"${String(v).replaceAll('"', '""')}"`).join(','))
     const url = URL.createObjectURL(new Blob([[header, ...lines].join('\n')], { type: 'text/csv' }))
     const a = document.createElement('a')
@@ -292,7 +287,7 @@ function InvoiceDrawer({ invoice: i, writable, role, deductions = [], buyerTerms
                     <tr key={u.id} style={{ cursor: 'default' }}>
                       <td><span className="ticket">W{u.legacy_bwt_id ?? u.id}</span></td>
                       <td>{u.unit_number || '—'}</td>
-                      <td className="muted">{u.confirmed_net ?? u.net_wt ?? '—'}{(u.confirmed_net ?? u.net_wt) != null ? ' lb' : ''}</td>
+                      <td className="muted">{billableLbs(u) != null ? `${billableLbs(u).toLocaleString()} lb` : 'no weight'}</td>
                       <td><Pill status={u.status?.name} /></td>
                       <td>
                         {writable && (
@@ -312,7 +307,7 @@ function InvoiceDrawer({ invoice: i, writable, role, deductions = [], buyerTerms
         </div>
       </div>
       {weightsUnit && (
-        <WeightsModal unit={weightsUnit}
+        <WeightsModal units={[weightsUnit]} data={data}
           close={() => setWeightsUnit(null)}
           onSaved={() => { setWeightsUnit(null); loadUnits() }} />
       )}
@@ -474,7 +469,7 @@ function InvoiceForm({ invoice, invoices, parties, close, onSaved }) {
 }
 
 // Attach Delivered — Invoice Required units. Server-backed, explicit checks.
-function AttachToInvoiceModal({ invoice, statuses, deductions = [], close, onSaved }) {
+function AttachToInvoiceModal({ invoice, statuses, buyer, close, onSaved }) {
   const [q, setQ] = useState('')
   const [deliveredOnly, setDeliveredOnly] = useState(true)
   const [candidates, setCandidates] = useState(null)
@@ -514,14 +509,14 @@ function AttachToInvoiceModal({ invoice, statuses, deductions = [], close, onSav
     setSelected(next)
   }
 
-  const suggested = [...selected.values()].reduce((s, u) => s + (suggestedUnitAmount(u, deductions) ?? 0), 0)
+  const suggested = [...selected.values()].reduce((s, u) => s + (suggestedUnitAmount(u, unitDeductions(u, buyer).rows) ?? 0), 0)
 
   const submit = async () => {
     setBusy(true); setErr('')
     try {
       await invoiceUnits({
         invoiceId: invoice.id, unitIds: [...selected.keys()],
-        lines: breakdownsToLines([...selected.values()].map((u) => ({ u, b: unitInvoiceBreakdown(u, deductions) }))),
+        lines: breakdownsToLines([...selected.values()].map((u) => ({ u, b: unitInvoiceBreakdown(u, unitDeductions(u, buyer).rows) }))),
       })
       onSaved()
     } catch (ex) { setErr(ex.message); setBusy(false) }
@@ -554,11 +549,11 @@ function AttachToInvoiceModal({ invoice, statuses, deductions = [], close, onSav
             const gate = docGate(u)
             return (
             <label key={u.id} className="attach-row" style={{ flexWrap: 'wrap' }} title={gate.ok ? undefined : 'Waiting on documents'}>
-              <input type="checkbox" checked={selected.has(u.id)} disabled={!gate.ok} onChange={() => toggle(u)} />
+              <input type="checkbox" checked={selected.has(u.id)} disabled={!gate.ok || needsWeight(u)} onChange={() => toggle(u)} />
               <span className="ticket">W{u.legacy_bwt_id ?? u.id}</span>
               <b>{u.unit_number || '—'}</b>
-              <span className="muted">{u.confirmed_net ?? u.net_wt ?? '—'} lb</span>
-              <span className="muted" style={{ marginLeft: 'auto' }}>{money(suggestedUnitAmount(u, deductions))}</span>
+              {needsWeight(u) ? <span style={{ color: 'var(--error)' }}>needs scale weight</span> : <span className="muted">{billableLbs(u) != null ? `${billableLbs(u).toLocaleString()} lb` : 'no weight'}</span>}
+              <span className="muted" style={{ marginLeft: 'auto' }}>{money(suggestedUnitAmount(u, unitDeductions(u, buyer).rows))}</span>
               <Pill status={u.status?.name} />
               <DocGateRow unit={u} gate={gate} compact onChange={async (fields) => {
                 await saveUnit(fields, u.id)
