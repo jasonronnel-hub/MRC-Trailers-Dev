@@ -183,6 +183,39 @@ at the top of the unit drawer and on both dispatch screens; in the search.
 The unit drawer's two-column block is Kim's ROM "Trailer Info" tab in her
 order — keep it that way.
 
+**The unit drawer has three tabs** (Anthony's call, Dec 9): Details,
+Documents, Profit. Data access for the last two and for purchase tickets is
+`src/lib/paperwork.js`.
+
+- **Documents** (`documents` + `document_units`, files in the private
+  `unit-docs` storage bucket, 25 MB each). Many-to-many on purpose: one
+  hauler invoice covers several trailers, so a file is uploaded once and
+  attached to each ("Covers other trailers…" offers the dispatch, sales
+  order, invoice and purchase ticket mates). Any file type, including
+  Outlook `.msg` / `.eml`, stored as-is. Uploading or labelling a file as
+  release / scale ticket / hauler invoice also sets that `doc_*` gate field
+  to `received` (`GATE_FIELD` in `lib/files.js`). Editors add, only
+  accounting/admin remove. Removing the last link deletes the file.
+  Not built: one merged "print all" PDF of a trailer's documents.
+- **Profit** (`unit_expenses`, math in `lib/margin.js`, tested by
+  `scripts/test-margin.mjs`). Mirrors ROM's Brokerage Weight Ticket Detail
+  Report: sold, bought, gross profit, expense list, profit after expenses.
+  Sale is the trailer's invoice lines when invoiced with lines, otherwise an
+  estimate from the sales order (labelled as one). A bill for several
+  trailers is split evenly in whole cents across the dispatch
+  (`splitEvenly`) and stored one row per trailer.
+- **Purchase tickets** (`purchase_tickets`, `purchase_ticket_lines`,
+  `units.purchase_ticket_id`). One per purchase from one supplier, a line per
+  trailer plus negative credit lines, numbered `PT-1001…` from the database
+  at save time. Made from Inventory (tick trailers, or the button on the
+  banner right after a spreadsheet upload); listed and marked paid under
+  Purchase Tickets. Office/accounting/admin write. Layout follows Kat's ROM
+  sample #1034987. Units that carry ROM's `purch_ticket_ref` are not offered.
+
+**Deferred with Anthony (Dec 9): a full audit log** (who changed what, when).
+Today only status changes are logged (`status_log`), plus `created_by` /
+`uploaded_by` / `prepared_by` on new rows. Needs a design pass first.
+
 **PostgREST caps responses at 1,000 rows** regardless of `.limit()`.
 `fetchEvery()` in api.js walks pages for the tables held in memory
 (parties, orders, dispatches); anything larger must be server-paged like

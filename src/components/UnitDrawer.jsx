@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import Pill from './Pill'
 import { useNotes, PopupBanners, NotesList } from './Notes'
+import UnitDocs, { useUnitDocs } from './UnitDocs'
+import UnitMoney from './UnitMoney'
 import { fetchStatusLog, unitLocation, realLbs, billableLbs } from '../lib/api'
+import { unitMargin, money } from '../lib/margin'
 
 const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString())
 
@@ -32,16 +35,26 @@ function StatusHistory({ unitId, statuses }) {
   )
 }
 
-export default function UnitDrawer({ unit, statuses, role, close, onEdit, onWeights, onReady, onSell, onDispatch, onDeliver, weightsLabel }) {
+export default function UnitDrawer({ unit, statuses, role, parties = [], close, onEdit, onWeights, onReady, onSell, onDispatch, onDeliver, weightsLabel, onChanged, onOpenTicket }) {
   const notesState = useNotes('unit', unit?.id)
+  const docState = useUnitDocs(unit?.id)
+  // Three tabs (Jason, Dec 9): the trailer itself, its documents, its money.
+  const [tab, setTab] = useState('details')
+  useEffect(() => { setTab('details') }, [unit?.id])
   if (!unit) return null
+  const margin = unitMargin(unit, parties.find((p) => p.id === unit.sold_to?.id) || null)
+  const TABS = [
+    ['details', 'Details', null],
+    ['docs', 'Documents', docState.docs?.length || null],
+    ['money', 'Profit', margin.net != null ? money(Math.round(margin.net)).replace(/\.00$/, '') : null],
+  ]
   return (
     <div className="drawer-wrap" onClick={close}>
       <div className="drawer" onClick={(e) => e.stopPropagation()}>
         <div className="dhead">
           <div>
             <h3>{unit.unit_number || `W${unit.legacy_bwt_id ?? unit.id}`}</h3>
-            <div className="kind">Unit · broker weight ticket</div>
+            <div className="kind">Unit{unit.source?.name ? ` · bought from ${unit.source.name}` : ' · broker weight ticket'}</div>
           </div>
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
             {onReady && <button className="btn sm" onClick={onReady}>Mark ready</button>}
@@ -53,6 +66,24 @@ export default function UnitDrawer({ unit, statuses, role, close, onEdit, onWeig
             <button className="x" onClick={close} aria-label="Close" style={{ marginLeft: 0 }}>×</button>
           </div>
         </div>
+        <div className="dtabs" role="tablist">
+          {TABS.map(([k, label, badge]) => (
+            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
+              {label}{badge != null && <span className="navtag">{badge}</span>}
+            </button>
+          ))}
+        </div>
+        {tab === 'docs' && (
+          <div className="dbody">
+            <UnitDocs unit={unit} role={role} docs={docState.docs} reload={docState.reload} onUnitChanged={onChanged} />
+          </div>
+        )}
+        {tab === 'money' && (
+          <div className="dbody">
+            <UnitMoney unit={unit} role={role} parties={parties} onChanged={onChanged} onOpenTicket={onOpenTicket} />
+          </div>
+        )}
+        {tab === 'details' && (
         <div className="dbody">
           <div style={{ marginBottom: 14 }}><Pill status={unit.status?.name} /></div>
           <PopupBanners popups={notesState.popups} />
@@ -75,7 +106,7 @@ export default function UnitDrawer({ unit, statuses, role, close, onEdit, onWeig
                 {unit.commodity_code && <span className="mono muted"> · {unit.commodity_code}</span>}
               </dd>
               <dt>Year / make</dt><dd>{[unit.model_year, unit.make?.name].filter(Boolean).join(' ') || '—'}</dd>
-              <dt>Source</dt><dd>{unit.source?.name || '—'}</dd>
+              <dt>Bought from</dt><dd>{unit.source?.name || <span className="warnrow">not set</span>}</dd>
               <dt>Location</dt><dd>{unitLocation(unit) || '—'}</dd>
               <dt>Purchase location</dt>
               <dd>
@@ -86,6 +117,10 @@ export default function UnitDrawer({ unit, statuses, role, close, onEdit, onWeig
               </dd>
               <dt>Purchase price</dt><dd>{unit.purchase_price != null ? `$${fmt(unit.purchase_price)}` : '—'}{unit.purchase_rate != null && <span className="muted"> · rate {unit.purchase_rate}{unit.purchase_rate_unit ? ` ${unit.purchase_rate_unit.replace('per_', '/')}` : ''}</span>}</dd>
               <dt>Ref weight</dt><dd>{unit.ref_weight_lbs ? `${fmt(unit.ref_weight_lbs)} lb` : '—'}</dd>
+              {unit.purchase_ticket && (<>
+                <dt>Purchase ticket</dt>
+                <dd><button className="textbtn mono" onClick={() => onOpenTicket?.(unit.purchase_ticket.id)}>{unit.purchase_ticket.ticket_number}</button><span className="muted"> · {unit.purchase_ticket.paid_date ? `paid ${unit.purchase_ticket.paid_date}` : 'not paid yet'}</span></dd>
+              </>)}
               {unit.purchase_order_ref && (<><dt>PO ref</dt><dd className="mono">{unit.purchase_order_ref}</dd></>)}
               {unit.import_batch && (<><dt>Import batch</dt><dd className="mono">{unit.import_batch}</dd></>)}
             </dl>
@@ -144,6 +179,7 @@ export default function UnitDrawer({ unit, statuses, role, close, onEdit, onWeig
           <NotesList entityType="unit" entityId={unit.id} notesState={notesState} role={role} />
           <StatusHistory unitId={unit.id} statuses={statuses} />
         </div>
+        )}
       </div>
     </div>
   )

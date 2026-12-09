@@ -31,7 +31,10 @@ export const UNIT_SELECT = `
   sales_order:sales_orders ( id, order_number, customer_reference, price, price_unit,
     deductions:order_deductions ( id, description, kind, basis, rate, category, direction ) ),
   dispatch:dispatches ( id, dispatch_number, scheduled_pickup, delivery_eta ),
-  invoice:invoices ( id, invoice_number, open )
+  invoice:invoices ( id, invoice_number, open ),
+  purchase_ticket:purchase_tickets ( id, ticket_number, paid_date ),
+  expenses:unit_expenses ( amount ),
+  invoice_lines ( amount )
 `
 
 // PostgREST caps every response at 1000 rows no matter what .limit() says —
@@ -644,6 +647,11 @@ const CAN = {
   markInvoiceLost: ['accounting', 'admin'],
   editOrderDeductions: ['sales', 'accounting', 'admin'],
   saveImportProfile: ['office', 'sales', 'accounting', 'admin'],
+  addDocument: ['office', 'sales', 'logistics', 'accounting', 'admin'],
+  removeDocument: ['accounting', 'admin'],
+  addExpense: ['office', 'sales', 'logistics', 'accounting', 'admin'],
+  removeExpense: ['logistics', 'accounting', 'admin'],
+  purchaseTicket: ['office', 'accounting', 'admin'],
 }
 export const can = (role, action) => (CAN[action] || []).includes(role)
 

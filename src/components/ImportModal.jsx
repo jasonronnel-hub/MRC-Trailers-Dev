@@ -62,6 +62,14 @@ export default function ImportModal({ parties, equipTypes, statuses = [], commod
       const inCity = where ? sourceSites.filter((c) => shortLocation(c.name, c.address) === where) : []
       if (inCity.length === 1) hits = inCity
     }
+    // Still nothing: the same street number and ZIP is the same place, however
+    // the city is spelled (Walmart's sheet says "Saint James", ROM "St. James").
+    if (!hits.length && addr) {
+      const key = (a) => { const s = String(a || '').replace(/\n/g, ' '); const n = s.match(/^\s*(\d+)\b/), z = s.match(/\b(\d{5})(?:-\d{4})?\s*$/); return n && z ? `${n[1]}|${z[1]}` : null }
+      const k = key(addr)
+      const same = k ? sourceSites.filter((c) => key(c.address) === k) : []
+      if (same.length === 1) hits = same
+    }
     // Two sites can share a code (Walmart 7048 = McCarran NV and Sparks NV).
     // Prefer the one whose NAME carries the sheet's city, then its address.
     if (hits.length > 1 && addr) {

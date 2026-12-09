@@ -250,9 +250,106 @@ async function testNotesPolicies() {
   if (note?.id) await admin.from('notes').delete().eq('id', note.id)
 }
 
+// Documents, trailer expenses and purchase tickets (Dec 9).
+const docPaths = []
+const docIds = []
+async function testPaperworkPolicies() {
+  console.log('\nDocuments, expenses, purchase tickets')
+  const client = async (role) => signedInClient(`rls-test-${role ?? 'norole'}@mrc-test.invalid`)
+  const file = () => new Blob(['rls test file'], { type: 'text/plain' })
+
+  // -- documents: editors add, accounting/admin remove, roleless sees nothing
+  const lg = await client('logistics')
+  const path = `rls-test/${Date.now()}-a.txt`
+  const up = await lg.storage.from('unit-docs').upload(path, file())
+  check(!up.error, 'logistics can upload a file')
+  if (!up.error) docPaths.push(path)
+  const { data: doc, error: de } = await lg.from('documents')
+    .insert({ storage_path: path, file_name: 'a.txt', mime_type: 'text/plain', size_bytes: 13, kind: 'scale_ticket' }).select('id').single()
+  check(!de && !!doc, 'logistics can record a document')
+  if (doc) docIds.push(doc.id)
+  const { error: le } = await lg.from('document_units').insert({ document_id: doc?.id, unit_id: unitId })
+  check(!le, 'logistics can attach it to a trailer')
+  const { data: lgDel } = await lg.from('documents').delete().eq('id', doc?.id ?? -1).select()
+  check((lgDel?.length ?? 0) === 0, 'logistics CANNOT delete a document')
+  const { data: lgUnlink } = await lg.from('document_units').delete().eq('document_id', doc?.id ?? -1).select()
+  check((lgUnlink?.length ?? 0) === 0, 'logistics CANNOT detach a document')
+  await lg.storage.from('unit-docs').remove([path])
+  // Listed, not downloaded: a download can be answered from cache after the delete.
+  const stored = async () => ((await admin.storage.from('unit-docs').list('rls-test', { limit: 1000 })).data || []).some((o) => 'rls-test/' + o.name === path)
+  check(await stored(), 'logistics CANNOT delete the stored file')
+  const { error: exErr } = await lg.from('unit_expenses').insert({ unit_id: unitId, amount: 374.5, expense_type: 'freight' })
+  check(!exErr, 'logistics can add an expense')
+  const { error: ptLg } = await lg.from('purchase_tickets').insert({ ticket_number: 'PT-RLS-NOPE', supplier_party_id: partyId })
+  check(!!ptLg, 'logistics CANNOT create a purchase ticket')
+  await lg.auth.signOut()
+
+  const ro = await client('readonly')
+  const roPath = `rls-test/${Date.now()}-ro.txt`
+  const roUp = await ro.storage.from('unit-docs').upload(roPath, file())
+  check(!!roUp.error, 'readonly CANNOT upload a file')
+  if (!roUp.error) docPaths.push(roPath)
+  const { error: roDoc } = await ro.from('documents').insert({ storage_path: roPath, file_name: 'ro.txt' })
+  check(!!roDoc, 'readonly CANNOT record a document')
+  const { data: roSee } = await ro.from('documents').select('id').eq('id', doc?.id ?? -1)
+  check((roSee?.length ?? 0) === 1, 'readonly can see documents')
+  const roGet = await ro.storage.from('unit-docs').createSignedUrl(path, 60)
+  check(!roGet.error, 'readonly can open a stored file')
+  const { error: roEx } = await ro.from('unit_expenses').insert({ unit_id: unitId, amount: 1 })
+  check(!!roEx, 'readonly CANNOT add an expense')
+  const { data: roExSee } = await ro.from('unit_expenses').select('id').eq('unit_id', unitId)
+  check((roExSee?.length ?? 0) === 1, 'readonly can see expenses')
+  await ro.auth.signOut()
+
+  const none = await client(null)
+  const { data: nSee } = await none.from('documents').select('id').eq('id', doc?.id ?? -1)
+  check((nSee?.length ?? 0) === 0, 'a user with no role sees no documents')
+  const nGet = await none.storage.from('unit-docs').createSignedUrl(path, 60)
+  check(!!nGet.error, 'a user with no role CANNOT open a stored file')
+  const { data: nEx } = await none.from('unit_expenses').select('id').eq('unit_id', unitId)
+  check((nEx?.length ?? 0) === 0, 'a user with no role sees no expenses')
+  const { data: nPt } = await none.from('purchase_tickets').select('id').limit(1)
+  check((nPt?.length ?? 0) === 0, 'a user with no role sees no purchase tickets')
+  await none.auth.signOut()
+
+  const sl = await client('sales')
+  const { data: slDel } = await sl.from('unit_expenses').delete().eq('unit_id', unitId).select()
+  check((slDel?.length ?? 0) === 0, 'sales CANNOT delete an expense')
+  const { error: slPt } = await sl.from('purchase_tickets').insert({ ticket_number: 'PT-RLS-NOPE', supplier_party_id: partyId })
+  check(!!slPt, 'sales CANNOT create a purchase ticket')
+  await sl.auth.signOut()
+
+  // -- purchase tickets: accounting creates, lines and the unit link follow
+  const ac = await client('accounting')
+  const { data: pt, error: pe } = await ac.from('purchase_tickets')
+    .insert({ ticket_number: 'PT-RLS-TEST', supplier_party_id: partyId, terms: 'COD' }).select('id').single()
+  check(!pe && !!pt, 'accounting can create a purchase ticket')
+  const { error: pl } = await ac.from('purchase_ticket_lines').insert([
+    { ticket_id: pt?.id, unit_id: unitId, kind: 'unit', description: 'RLS-TEST-1 / 28DF', amount: 400 },
+    { ticket_id: pt?.id, kind: 'credit', description: 'Credit', amount: -1 },
+  ])
+  check(!pl, 'accounting can add ticket lines, including a credit')
+  const { error: pu } = await ac.from('units').update({ purchase_ticket_id: pt?.id }).eq('id', unitId)
+  check(!pu, 'accounting can put the trailer on the ticket')
+  const { error: pp } = await ac.from('purchase_tickets').update({ paid_date: '2026-12-09', paid_method: 'ACH' }).eq('id', pt?.id ?? -1)
+  check(!pp, 'accounting can mark a ticket paid')
+  const { data: acUnlink } = await ac.from('document_units').delete().eq('document_id', doc?.id ?? -1).select()
+  check((acUnlink?.length ?? 0) === 1, 'accounting can detach a document')
+  const { data: acDel } = await ac.from('documents').delete().eq('id', doc?.id ?? -1).select()
+  check((acDel?.length ?? 0) === 1, 'accounting can delete a document')
+  await ac.storage.from('unit-docs').remove([path])
+  check(!(await stored()), 'accounting can delete the stored file')
+  await ac.auth.signOut()
+}
+
 async function cleanup() {
   console.log('\nCleaning up…')
   if (unitId) await admin.from('status_log').delete().eq('unit_id', unitId)
+  if (docPaths.length) await admin.storage.from('unit-docs').remove(docPaths)
+  if (docIds.length) await admin.from('documents').delete().in('id', docIds)
+  if (unitId) await admin.from('unit_expenses').delete().eq('unit_id', unitId)
+  if (unitId) await admin.from('units').update({ purchase_ticket_id: null }).eq('id', unitId)
+  await admin.from('purchase_tickets').delete().in('ticket_number', ['PT-RLS-TEST', 'PT-RLS-NOPE'])
   if (unitId) await admin.from('units').delete().eq('id', unitId)
   await admin.from('dispatches').delete().in('dispatch_number', ['D-RLS-TEST', 'D-RLS-SALES', 'D-RLS-OFFICE', 'D-RLS-ACCT-NOPE'])
   await admin.from('invoices').delete().in('invoice_number', ['INV-RLS-TEST', 'INV-RLS-NOPE'])
@@ -273,6 +370,7 @@ try {
   await testInvoicePolicies()
   await testStagingInvisibility()
   await testNotesPolicies()
+  await testPaperworkPolicies()
 } finally {
   await cleanup()
 }

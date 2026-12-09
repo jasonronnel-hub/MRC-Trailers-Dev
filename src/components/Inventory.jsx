@@ -7,6 +7,9 @@ import ImportModal from './ImportModal'
 import SellModal from './SellModal'
 import DispatchForm from './DispatchForm'
 import SearchSelect from './SearchSelect'
+import PurchaseTicketModal from './PurchaseTicketModal'
+import PurchaseTicketView from './PurchaseTicketView'
+import { unitMargin, money } from '../lib/margin'
 import { can, fetchUnitsPage, unitLocation, markUnitsReady, markUnitsDelivered } from '../lib/api'
 import { COLUMNS, loadColumns, saveColumns, resetColumns } from '../lib/columns'
 import { ATTENTION, cutoffs, attentionReasons, needsBackfill, docsMissing, noReadyStep } from '../lib/attention'
@@ -56,6 +59,8 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
   const [reload, setReload] = useState(0)               // bump to refetch the current page
   const [colMenu, setColMenu] = useState(false)
   const [upload, setUpload] = useState(null)            // { batch, count, status }: showing just one spreadsheet upload
+  const [ticketing, setTicketing] = useState(null)      // array of units for a new purchase ticket
+  const [ticketView, setTicketView] = useState(null)    // purchase ticket id being viewed
 
   // debounce the search box so we don't query per keystroke
   const qTimer = useRef(null)
@@ -139,6 +144,12 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
     return () => { cancelled = true }
   }, [filters, sort, page, unknownId, reload])   // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The open drawer follows the list: after a save, show the fresh copy.
+  useEffect(() => {
+    setDrawerUnit((d) => (d ? result.rows.find((u) => u.id === d.id) || d : d))
+  }, [result.rows])
+  const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties])
+
   const overdueInvoices = useMemo(() => {
     const termsOf = (inv) => parties.find((p) => p.id === inv.buyer?.id)?.payment_terms?.name
     return invoices.filter((i) => isOverdue(i, termsOf(i))).length
@@ -154,22 +165,26 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
   const dispatchable = (u) => st(u) === 'Sold — Dispatch Required' && !u.dispatch && !u.voided
   const deliverable = (u) => st(u) === 'Dispatched — Delivery Required' && !u.voided
   const invoiceable = (u) => st(u) === 'Delivered — Invoice Required' && !u.invoice && !u.voided
+  // Not yet on a purchase ticket, ours or ROM's, and still in the pipeline.
+  const ticketable = (u) => !u.purchase_ticket && !u.purch_ticket_ref && st(u) !== 'Invoiced — Closed' && !u.voided
   const canReady = can(role, 'editUnit')
   const canSell = can(role, 'createOrder')
   const canDispatch = can(role, 'createDispatch')
   const canDeliver = can(role, 'editDispatch')
   const canInvoice = can(role, 'createInvoice')
+  const canTicket = can(role, 'purchaseTicket')
   const selectable = (u) => (canReady && notReady(u)) || (canSell && sellable(u)) || (canDispatch && dispatchable(u))
-    || (canDeliver && deliverable(u)) || (canInvoice && invoiceable(u))
-  const anySelectable = canReady || canSell || canDispatch || canDeliver || canInvoice
+    || (canDeliver && deliverable(u)) || (canInvoice && invoiceable(u)) || (canTicket && ticketable(u))
+  const anySelectable = canReady || canSell || canDispatch || canDeliver || canInvoice || canTicket
   const hint = (u) => notReady(u) ? 'Select to mark ready or sell' : sellable(u) ? 'Select to sell' : dispatchable(u) ? 'Select to dispatch'
-    : deliverable(u) ? 'Select to mark delivered' : invoiceable(u) ? 'Select to invoice' : 'Nothing to do from here'
+    : deliverable(u) ? 'Select to mark delivered' : invoiceable(u) ? 'Select to invoice' : canTicket && ticketable(u) ? 'Select for a purchase ticket' : 'Nothing to do from here'
   const toggle = (u) => setSelected((m) => { const n = new Map(m); n.has(u.id) ? n.delete(u.id) : n.set(u.id, u); return n })
   const sel = [...selected.values()]
   const all = (pred) => sel.length > 0 && sel.every(pred)
   const allNotReady = all(notReady), allSellable = all(sellable), allDispatchable = all(dispatchable)
-  const allDeliverable = all(deliverable), allInvoiceable = all(invoiceable)
-  const anyAction = (canReady && allNotReady) || (canSell && allSellable) || (canDispatch && allDispatchable) || (canDeliver && allDeliverable) || (canInvoice && allInvoiceable)
+  const allDeliverable = all(deliverable), allInvoiceable = all(invoiceable), allTicketable = all(ticketable)
+  const stageAction = (canReady && allNotReady) || (canSell && allSellable) || (canDispatch && allDispatchable) || (canDeliver && allDeliverable) || (canInvoice && allInvoiceable)
+  const anyAction = stageAction || (canTicket && allTicketable)
 
   const done = (msg, nextStatus) => {
     setSelected(new Map()); setDrawerUnit(null); refresh(); setReload((n) => n + 1); setNotice(msg)
@@ -198,6 +213,20 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
   const invoiced = ({ invoiceNumber, buyerName, count }) => {
     setWeighing(null)
     done(`Invoiced ${count} unit${count === 1 ? '' : 's'} to ${buyerName} on ${invoiceNumber} — now Invoiced — Closed.`, 'Invoiced — Closed')
+  }
+  const ticketed = ({ id, ticketNumber, supplierName, count, total }) => {
+    setTicketing(null)
+    done(`Purchase ticket ${ticketNumber} created: ${count} trailer${count === 1 ? '' : 's'} from ${supplierName}, ${money(total)} to pay.`)
+    setTicketView(id)
+  }
+  // Straight from an upload: every trailer in the batch, not just this page.
+  const ticketUpload = async () => {
+    setActing(true); setErr('')
+    try {
+      const { rows } = await fetchUnitsPage({ filters: { importBatch: upload.batch }, page: 0, pageSize: 1000 })
+      setTicketing(rows.filter(ticketable))
+    } catch (e) { setErr(e.message) }
+    setActing(false)
   }
   const sold = ({ orderNumber, buyerName, count }) => {
     setSelling(null)
@@ -259,6 +288,17 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
       case 'title_rec_date': return dateCell(u.title_received_date)
       case 'note': return u.replacement_for ? <span className="muted" title={u.replacement_for} style={{ display: 'inline-block', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'bottom' }}>{u.replacement_for}</span> : dash
       case 'invoice': return u.invoice ? <span className="mono muted">{u.invoice.invoice_number}{u.invoice.open ? '' : ' · paid'}</span> : dash
+      case 'purchase_ticket': return u.purchase_ticket ? <span className="mono muted">{u.purchase_ticket.ticket_number}{u.purchase_ticket.paid_date ? ' · paid' : ''}</span> : dash
+      case 'profit': {
+        const m = unitMargin(u, partyById.get(u.sold_to?.id) || null)
+        if (m.net == null) return <span className="muted" title={m.missing || ''}>—</span>
+        return (
+          <span style={{ whiteSpace: 'nowrap', fontWeight: 600, color: m.net < 0 ? 'var(--error)' : undefined }}
+            title={`Sold ${money(m.sale)}, bought ${money(m.cost)}, expenses ${money(m.expenses)}`}>
+            {money(m.net)}{m.saleBasis === 'estimate' && <span className="muted" style={{ fontWeight: 400 }}> est.</span>}
+          </span>
+        )
+      }
       default: return dash
     }
   }
@@ -314,7 +354,7 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
           value={q} onChange={(e) => setQ(e.target.value)} />
         <SearchSelect options={suppliers.map((s) => ({ id: s.id, label: s.name }))}
           value={sourceId} onChange={(v) => { setSourceId(v); setPage(0) }}
-          placeholder="Any source" style={{ minWidth: 150 }} />
+          placeholder="Bought from (any)" style={{ minWidth: 150 }} />
         <SearchSelect options={buyers.map((b) => ({ id: b.id, label: b.name }))}
           value={buyerId} onChange={(v) => { setBuyerId(v); setPage(0) }}
           placeholder="Any buyer" style={{ minWidth: 150 }} />
@@ -332,8 +372,11 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
 
       {upload && (
         <div className="banner" style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span>Showing only the <b>{upload.count} trailer{upload.count === 1 ? '' : 's'}</b> from the spreadsheet you just uploaded. Check the unit #, VIN, type, location and price.</span>
-          <button className="btn ghost sm" style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }} onClick={() => { setUpload(null); setPage(0) }}>Show all inventory</button>
+          <span>Showing only the <b>{upload.count} trailer{upload.count === 1 ? '' : 's'}</b> from the spreadsheet you just uploaded. Check the unit #, VIN, type, location and price{canTicket ? ', then make the purchase ticket' : ''}.</span>
+          <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, whiteSpace: 'nowrap' }}>
+            {canTicket && <button className="btn sm" disabled={acting} onClick={ticketUpload}>Purchase ticket for these {upload.count}…</button>}
+            <button className="btn ghost sm" onClick={() => { setUpload(null); setPage(0) }}>Show all inventory</button>
+          </span>
         </div>
       )}
       {view === 'attention' && !statusFilter && !upload && (
@@ -353,6 +396,7 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
             {canDispatch && allDispatchable && <button className="btn sm" onClick={() => setDispatching(sel)}>Dispatch {selected.size} unit{selected.size === 1 ? '' : 's'}…</button>}
             {canDeliver && allDeliverable && <button className="btn sm" disabled={acting} onClick={() => markDelivered(sel)}>{acting ? 'Working…' : `Mark ${selected.size} delivered`}</button>}
             {canInvoice && allInvoiceable && <button className="btn sm" onClick={() => setWeighing(sel)}>Weights & invoice ({selected.size})…</button>}
+            {canTicket && allTicketable && <button className={'btn sm' + (stageAction ? ' ghost' : '')} onClick={() => setTicketing(sel)}>Purchase ticket ({selected.size})…</button>}
             {!anyAction && <span className="muted" style={{ fontSize: 12.5 }}>Mixed selection — pick units at the same stage.</span>}
             <button className="btn ghost sm" onClick={() => setSelected(new Map())}>Clear</button>
           </span>
@@ -403,7 +447,8 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
       )}
 
       {drawerUnit && (
-        <UnitDrawer unit={drawerUnit} statuses={statuses} role={role} close={() => setDrawerUnit(null)}
+        <UnitDrawer unit={drawerUnit} statuses={statuses} role={role} parties={parties} close={() => setDrawerUnit(null)}
+          onChanged={() => setReload((n) => n + 1)} onOpenTicket={setTicketView}
           onEdit={can(role, 'editUnit') ? () => setFormUnit(drawerUnit) : null}
           onWeights={can(role, 'editUnit') ? () => setWeighing([drawerUnit]) : null}
           onReady={canReady && notReady(drawerUnit) ? () => markReady([drawerUnit]) : null}
@@ -411,6 +456,12 @@ export default function Inventory({ data, counts, role, refresh, statusFilter, s
           onDispatch={canDispatch && dispatchable(drawerUnit) ? () => setDispatching([drawerUnit]) : null}
           onDeliver={canDeliver && deliverable(drawerUnit) ? () => markDelivered([drawerUnit]) : null}
           weightsLabel={canInvoice && invoiceable(drawerUnit) ? 'Weights & invoice…' : null} />
+      )}
+      {ticketing && (
+        <PurchaseTicketModal units={ticketing} parties={parties} paymentTerms={data.paymentTerms} close={() => setTicketing(null)} onSaved={ticketed} />
+      )}
+      {ticketView && (
+        <PurchaseTicketView ticketId={ticketView} role={role} close={() => setTicketView(null)} onChanged={() => setReload((n) => n + 1)} />
       )}
       {dispatching && (
         <DispatchForm units={dispatching} dispatches={data.dispatches} parties={parties} close={() => setDispatching(null)} onSaved={dispatched} />

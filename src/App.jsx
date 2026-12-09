@@ -10,6 +10,7 @@ import Buyers from './components/Buyers'
 import Orders from './components/Orders'
 import Dispatch from './components/Dispatch'
 import Invoices from './components/Invoices'
+import Purchases from './components/Purchases'
 import Fleet from './components/Fleet'
 import Reports from './components/Reports'
 import Assistant from './components/Assistant'
@@ -131,6 +132,7 @@ function Shell({ role, email }) {
         <div className="nav">
           {[
             ['inventory', 'Inventory', totalUnits],
+            ['purchases', 'Purchase Tickets', null],
             ['buyers', 'Buyers', buyerCount],
             ['orders', 'Sales Orders', orders.length],
             ['dispatch', 'Dispatch', data.dispatches.length || null],
@@ -150,6 +152,7 @@ function Shell({ role, email }) {
           {tab === 'inventory' && (
             <Inventory {...screenProps} statusFilter={statusFilter} setStatusFilter={setStatusFilter} />
           )}
+          {tab === 'purchases' && <Purchases {...screenProps} />}
           {tab === 'buyers' && <Buyers {...screenProps} />}
           {tab === 'orders' && <Orders {...screenProps} />}
           {tab === 'dispatch' && <Dispatch {...screenProps} />}
